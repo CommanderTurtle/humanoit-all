@@ -2,11 +2,11 @@
 // Keep the launcher, project rows and forms native to Humanoit's dialog stack.
 import {catalog,chooseFolder,projectStore} from '../project-catalog.js'
 import {h,span,div,icon,tool,button,attr,readFile} from '../ui.js'
-import {versionLabel} from './brand.js'
+import {brandIcon,versionLabel} from './brand.js'
 import {showAbout} from '../about.js'
 import './projects.css'
 
-const colors=['#cc785c','#d8965a','#bf6a4a','#c9a263','#a8794e','#8aa86b','#d2855f','#b5654a']
+const colors=['#7c3aed','#8b5cf6','#6d28d9','#a855f7','#9333ea','#6366f1','#c084fc','#7e22ce']
 function projectIcon({name,thumb}){
   const words=name.trim().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
   const initials=(words.length>1?words[0][0]+words[1][0]:name.slice(0,2)).toUpperCase()
@@ -174,9 +174,9 @@ export function launcher({closed=false,open}){
   const library=button('Browser saves',()=>refresh('browser'),'Library','link')
   const actions={recent,templates,browser:library,folder:directory}
   const aside=h('aside','pg-welcome-aside',
-    div('pg-welcome-brand',attr(h('img'),{src:'./humanoit.png',alt:'',width:44,height:44}),
-      span('pg-welcome-brand-text',span('pg-welcome-brand-name','Humanoit',versionLabel()),span('pg-welcome-brand-sub','Character editor'))),
-    button('About Humanoit',showAbout,'Info','link about-link'),
+    div('pg-welcome-brand',brandIcon(38),
+      span('pg-welcome-brand-text',span('pg-welcome-brand-name','humanoit-intosica',versionLabel()),span('pg-welcome-brand-sub','Character editor'))),
+    button('About humanoit-intosica',showAbout,'Info','link about-link'),
     div('pg-welcome-start',span('pg-welcome-section-label','Start'),
       start('New Project','Start with a fresh character','FilePlus2',()=>run(create),true),
       start('Open Project','Browse for a .humanoit file','FileBox',()=>run(()=>pickFile(projectTypes))),

@@ -10,7 +10,7 @@
   color:var(--pg-text-2);box-shadow:var(--pg-inset)
 }
 .pg-project-tab:not(.active):hover{background:var(--pg-hover);color:var(--pg-text)}
-.pg-project-tab.active{background:var(--soft);border-color:#895642;color:var(--strong)}
+.pg-project-tab.active{background:var(--soft);border-color:#6d28d9;color:var(--strong)}
 .pg-project-tab .pg-project-tab-name{
   height:100%;padding:0 6px 0 9px;font-size:12px;font-weight:600;color:inherit;background:transparent
 }

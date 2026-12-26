@@ -2,7 +2,7 @@
 .face-balance [hidden],.face-balance .bal-note:empty{display:none!important}
 .face-balance button{border:1px solid var(--pg-border-2);border-radius:4px;min-height:26px;min-width:0;padding:3px 7px;gap:6px;background:var(--pg-raised);font:500 12px var(--pg-interface-font)}
 .face-balance button:hover{background:var(--pg-hover)}
-.face-balance button[aria-pressed=true]{border-color:#845440;color:var(--pg-accent-2);background:#49352c}
+.face-balance button[aria-pressed=true]{border-color:#6d28d9;color:var(--pg-accent-2);background:#2e1f47}
 .face-balance .ic{width:14px;height:14px}
 .face-balance .balance-trigger{width:100%;justify-content:flex-start;padding:5px 9px}
 .face-balance .bal-state{margin-left:auto;color:var(--pg-text-2);font-size:11px}
@@ -24,7 +24,7 @@
 .face-balance .bal-table input[type=number],.bal-table output,.bal-slider output{font:11px var(--mono);text-align:right}
 .face-balance .bal-table input[type=number]{width:100%;padding:3px 5px;border-radius:4px;border:1px solid var(--pg-border-2);color:#ffd491;background:var(--pg-sunken)}
 .bal-table output{color:#91dce5}
-.bal-actions .primary{background:var(--pg-accent);color:#1c100d;border:0;font-weight:600}
+.bal-actions .primary{background:var(--pg-accent);color:#ffffff;border:0;font-weight:600}
 .bal-info,.bal-help,.bal-slider{color:var(--pg-text-2)}
 .bal-help summary{cursor:pointer}.bal-help p{margin:6px 0}
 .bal-warning,.bal-note{color:var(--pg-accent-2)}

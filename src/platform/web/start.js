@@ -1,4 +1,4 @@
-import {editorName} from '../../app/nixie/brand.js'
+import {brandIcon,editorName} from '../../app/nixie/brand.js'
 import {attr,button,div,h,icon,span} from '../../app/ui.js'
 import {editorFrame,sections} from '../../app/frame.js'
 import {bodyGroups} from '../../epic/ranges.js'
@@ -11,7 +11,7 @@ function showFrame(entry){
   if(entry==='editor'){
     const {root,header,nav,editor,presetPane,stage,layout}=editorFrame()
     root.classList.add('opening')
-    const brand=div('brand',attr(h('img'),{src:'./humanoit.png',alt:'',width:24,height:24}),
+    const brand=div('brand',brandIcon(20),
       editorName())
     const open=button('Open',()=>location.assign('./'),'FolderOpen','pg-app-btn','Open project')
     header.append(div('pg-app-tabs',brand,div('pg-app-actions',open)))

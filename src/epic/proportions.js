@@ -1,14 +1,16 @@
 import {clamp,extent,normals,smooth} from '../math/mesh.js'
 import {footProportions,footProfile} from './foot-profile.js'
+import {armBone,armCarry} from '../survey/correct.js'
 import {readMeasures} from './tapes.js'
 
 // Relative to the fitted identity, before posing. Linear dimensions are
 // percentages, landmark shifts are millimetres in the standing bind frame.
 export const primaryProportions=[
-  ['head','Head size',-12,35],['headWidth','Head width',-15,20],['neck','Neck width',-32,20],
-  ['shoulderY','Shoulder height',-60,30,'mm'],['shoulder','Shoulder span',-22,18],
+  ['headScale','Head size',-15,25],['head','Head size, same height',-12,35],['headWidth','Head width',-15,20],['neck','Neck width',-32,20],['neckTop','Upper neck width',-30,30],['neckLength','Neck length',-40,25,'mm'],
+  ['shoulderY','Shoulder height',-60,30,'mm'],['shoulder','Shoulder span',-22,18],['shoulderSlope','Shoulder slope',-30,30,'mm'],['shoulderZ','Shoulder forward',-30,30,'mm'],
+  ['upperBack','Upper back',-35,35,'mm'],
   ['underarm','Underarm fullness',-8,16,'mm'],['arm','Arm length',-20,25],['upper','Upper arm width',-30,30],
-  ['lower','Forearm width',-30,30],['hand','Hand size',-26,20],
+  ['lower','Forearm width',-30,30],['wrist','Wrist width',-35,30],['hand','Hand size',-26,20],
   ['chestSide','Upper rib flare',-8,24,'mm'],['chest','Rib width',-24,28],['waist','Waist width',-30,30],['hip','Hip width',-22,32],
   ['pelvisY','Pelvis height',-55,65,'mm'],['kneeY','Knee height',-50,55,'mm'],
   ['thigh','Thigh width',-22,30],['knee','Knee width',-25,25],
@@ -53,10 +55,8 @@ export function proportionField(data,rest,settings,version=2){
   const [px,py]=joint('thigh_l'),[kx,ky]=joint('calf_l'),[fx,fy,fz]=joint('foot_l')
   const mid=(py+ay)*.5
   const neckBase=hy-.082
-  function segment(x,y,z,dx,dy,dz){
-    return clamp((x*dx+y*dy+z*dz)/(dx*dx+dy*dy+dz*dz),0,1)
-  }
-  function warp(a,i,anchor=a,unit=1){
+  // Joints pass their name so an arm bone can follow the shoulder rigidly.
+  function warp(a,i,anchor=a,unit=1,bone){
     const side=Math.sign(a[i]),x=Math.abs(a[i]),y=a[i+1],z=a[i+2]
     const leg=smooth(py,py-.16,y),foot=smooth(fy+.1,fy,y)
     const shin=smooth(ky+.13,ky-.08,y),knee=smooth(fy,ky,y)
@@ -95,28 +95,77 @@ export function proportionField(data,rest,settings,version=2){
     const arm=version===1?shoulder*smooth(py-.12,py+.08,y):
       mix(smooth(.21,.28,templateX),shoulder,smooth(1,1.12,templateY))
     if(arm){
-      const along=segment(x-ax,y-ay,z-az,ex-ax,ey-ay,ez-az)
-      const fore=segment(x-ex,y-ey,z-ez,wx-ex,wy-ey,wz-ez)
-      const hand=smooth(.76,1,fore)
-      const size=mix(mix(v.upper,v.lower,smooth(ex-.06,ex+.06,x)),v.hand,hand)
-      function offset(value,start,elbow,wrist){
-        const center=mix(start,elbow,along)+(wrist-elbow)*fore
-        const axis=mix(center,wrist,hand)
-        return (axis-start)*v.arm+(value-axis)*size
-      }
-      X=mix(X,x+ax*v.shoulder+offset(x,ax,ex,wx),arm)
-      Y=mix(Y,y+v.shoulderY+offset(y,ay,ey,wy),arm)
+      const ux=ex-ax,uy=ey-ay,uz=ez-az,uLen2=ux*ux+uy*uy+uz*uz
+      const fx=wx-ex,fy=wy-ey,fz=wz-ez,fLen2=fx*fx+fy*fy+fz*fz
+      const along=clamp(((x-ax)*ux+(y-ay)*uy+(z-az)*uz)/uLen2,0,1)
+      // Keep foreRaw unclamped past the wrist so wrist->palm blending is C1-smooth
+      // with zero step or bulge at the wrist plane (foreRaw = 1).
+      const foreRaw=((x-ex)*fx+(y-ey)*fy+(z-ez)*fz)/fLen2
+      const fore=clamp(foreRaw,0,1)
+      const hand=smooth(.85,1.15,foreRaw)
+      // Blend upper->forearm along the limb axis, and fade forearm width smoothly
+      // through the wrist into the palm (radial only, never pulling the hand axially).
+      const elbowBlend=smooth(.65,1.0,along)*smooth(-.10,.30,foreRaw)
+      const wristZone=Math.exp(-(((foreRaw-.96)/.22)**2))
+      const radialScale=mix(v.upper,v.lower,elbowBlend)*smooth(1.22,.82,foreRaw)+v.wrist*wristZone
+      // Project onto limb centerline for purely radial (perpendicular) width scaling.
+      const cx=mix(ax,ex,along)+fx*fore,cy=mix(ay,ey,along)+fy*fore,cz=mix(az,ez,along)+fz*fore
+      const rx=x-cx,ry=y-cy,rz=z-cz
+      // Remove axial component along the forearm near the wrist so radial scaling stays perpendicular.
+      const fDot=(rx*fx+ry*fy+rz*fz)/fLen2
+      const pWeight=smooth(.05,.35,foreRaw)
+      const px=rx-pWeight*fDot*fx,py_=ry-pWeight*fDot*fy,pz=rz-pWeight*fDot*fz
+      // Length + 3D hand scale around wrist.
+      const lx=(mix(cx,wx,hand)-ax)*v.arm+(x-wx)*v.hand*hand
+      const ly=(mix(cy,wy,hand)-ay)*v.arm+(y-wy)*v.hand*hand
+      const lz=(mix(cz,wz,hand)-az)*v.arm+(z-wz)*v.hand*hand
+      X=mix(X,x+ax*v.shoulder+lx+px*radialScale,arm)
+      Y=mix(Y,y+v.shoulderY+ly+py_*radialScale,arm)
       // The inward-facing arm and the ribs need independent clearance.
       const inner=smooth(.18,.44,along)*smooth(.95,.53,along)*
         smooth(.012,-.035,x-mix(ax,ex,along))*smooth(ax*.9,ax+.036,x)
       X-=inner*v.underarm
-      Z=mix(Z,z+v.ribZ+offset(z,az,ez,wz),arm)
+      Z=mix(Z,z+v.ribZ+lz+pz*radialScale,arm)
+    }
+    // Slope and depth carry the whole arm with the shoulder, skin and joints
+    // alike, so the deltoid never slides over its own pivot.
+    if(v.shoulderSlope||v.shoulderZ){
+      const carry=armCarry(templateX,templateY,bone!==undefined&&armBone.test(bone))
+      Y-=v.shoulderSlope*carry;Z+=v.shoulderZ*carry
+    }
+    // Straighten or round the upper back in template coordinates, so it finds
+    // the same anatomy at every stature. It ends below the skull and, like
+    // other rear relief, stays off the skeleton.
+    if(v.upperBack&&bone===undefined&&templateX<.255&&templateY<1.5){
+      const hump=Math.exp(-(((templateY-1.365)/.11)**2))*smooth(1.5,1.41,templateY)
+      Z+=v.upperBack*hump*smooth(.01,-.072,anchor[i+2]*unit)*smooth(.255,.075,templateX)
     }
     // Flare the lateral rib surface in front of the arm. This can
     // close a gap in projection without pushing the arm through the ribs.
     const rib=smooth(ax*.42,ax*.82,x)*smooth(ax*1.2,ax*.88,x)*
       smooth(ay-.2,ay-.11,y)*smooth(ay,ay-.075,y)*smooth(az,az+.056,z)
     X+=v.chestSide*rib
+    // Neck and head-only controls work in template coordinates, so they find
+    // the same anatomy at every stature and leave the shoulders alone.
+    if(v.neckTop||v.neckLength||v.headScale){
+      const tx=Math.abs(anchor[i])*unit,ty=anchor[i+1]*unit,tz=anchor[i+2]*unit
+      // The throat and chin sit lower than the nape and skull base.
+      const front=smooth(-.052,.06,tz),lateral=smooth(.143,.102,tx)
+      if(v.neckTop){
+        // Under the jaw only: the window drops at the throat and stops
+        // inside the jaw corners.
+        const w=smooth(1.445,1.49,ty)*smooth(1.575-.075*front,1.525-.06*front,ty)*smooth(.064,.048,tx)*smooth(.07,.04,tz)
+        X+=X*v.neckTop*w
+        Z+=(Z-hz+.012)*v.neckTop*w
+      }
+      // Scale the head about the top of the neck.
+      if(v.headScale){
+        const w=smooth(1.505-.06*smooth(-.02,.05,tz),1.565-.08*smooth(-.02,.05,tz),ty)*lateral*v.headScale
+        X+=X*w;Y+=(y-(hy-.045))*w;Z+=(z-hz)*w
+      }
+      // Jaw and skull move rigidly, easing into the neck.
+      Y+=v.neckLength*smooth(1.427-.042*front,1.568-.078*front,ty)*lateral
+    }
     a[i]=side*X;a[i+1]=Y;a[i+2]=Z
     fitFoot?.(a,i)
   }
@@ -130,7 +179,7 @@ export function shapeProportions(data,rest,settings,version=2){
   for(let i=0;i<positions.length;i+=3)warp(positions,i,data.anchor)
   // The template joint archive uses centimetres, while anchors use metres.
   const unit=data.jointBase ? .01 : 1
-  for(let i=3;i<joints.length;i+=3)warp(joints,i,data.jointBase,unit)
+  for(let i=3;i<joints.length;i+=3)warp(joints,i,data.jointBase,unit,data.jointNames[i/3])
   const cm=Float32Array.from(positions,x=>x*100)
   const values=readMeasures(data,rest.samples,cm,rest.raw)
   return {...rest,positions,joints,values,normals:normals(positions,data.triangles)}

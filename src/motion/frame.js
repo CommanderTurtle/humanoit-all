@@ -16,6 +16,7 @@ import {faceSample,performanceSettings} from '../head/performance.js'
 import {digitControls} from '../extremities/controls.js'
 import {applyLowerLeg,finishKnees} from '../extremities/lower-leg.js'
 import {createRetargeter} from './retarget.js'
+import {openShoulders} from '../epic/posture.js'
 
 // facePlayer only writes the HEAD prefix. Include the welded seam and all
 // its incident faces in the original order. Share only the topology and
@@ -37,6 +38,8 @@ export function animateIdentity(body,model,s,clip,{bodyTrack=true,faceTrack=true
   const expression=clip.seated&&face&&seatedExpression(body.head.rawControls)
   const rig=bodyMoves?createPoser({...body,...model.skin,poseSkin:null}):null
   const convert=bodyMoves&&!clip.footTest?(clip.external?clip.bind(body,model.rest):retargeter(body,model.rest)):null
+  // Imported motion keeps its own shoulders.
+  const settle=convert&&!clip.external?openShoulders(body,model.values):null
   const seated=bodyMoves&&clip.seated&&seatedSolver(body,model,s,rig,convert,sample)
   const capture=seated||(bodyMoves&&clip.footsie&&footsieSolver(body,model,s,rig,convert,sample))||
     (bodyMoves&&clip.footTest&&footTestSolver(body,model,s,rig,clip))
@@ -59,7 +62,10 @@ export function animateIdentity(body,model,s,clip,{bodyTrack=true,faceTrack=true
     if(bodyMoves){
       d.fill(0)
       if(clip.external)convert(time,d)
-      else if(!capture)convert(keys.rotations,keys.translations,d)
+      else if(!capture){
+        convert(keys.rotations,keys.translations,d)
+        settle?.(d)
+      }
       const rest=surface?{...model.rest,...surface}:model.rest
       const options={channels:d,clearance:false,ground,captureLocal,correctives:s.correctives,detail:s.custom?s.detail:null}
       const result=capture?capture(keys,rest,d,options):rig(rest,'a',options)

@@ -19,6 +19,7 @@ import {jacketSleeves} from './jacket-sleeves.js'
 import {jacketCollar} from './jacket-collar.js'
 import {jacketBows} from './jacket-bows.js'
 import {createGarmentMaterial,updateGarmentMaterial} from './shader.js'
+import {clearNipples} from '../studio/anatomy-mesh.js'
 
 
 const cuts={...stretchCuts,sweater:[sweaterBody,sweaterSleeves],jacket:[jacketBody,jacketSleeves,jacketCollar,jacketBows]}
@@ -87,7 +88,7 @@ export function garmentPreview(body,model,base,groups,shells){
 
 export function createTailored(body,item,{refresh,identity,prepared}={}){
   const group=new Group(),pins=new Map()
-  let key,geometry,rest,ref,mesh,cut,pose,collar,base,positions,strain,cloth,last,drag,peak=0,dirty=false
+  let key,geometry,rest,ref,mesh,cut,pose,collar,base,positions,strain,cloth,last,drag,peak=0,dirty=false,anatomyKey
   const support={triangles:body.triangles}
   let contacts,previewPositions,previewNormals,worker
   function cancelFit(){
@@ -146,6 +147,13 @@ export function createTailored(body,item,{refresh,identity,prepared}={}){
         physical:Object.fromEntries(Object.entries(item.regions).map(([name,r])=>[name,r.physical]))
       }
     }
+  }
+  // The fit only knows the body surface. Apply this on every path that shows
+  // it, including a finished background refit, or the nipples poke through.
+  function coverNipples(frame,tree){
+    if(body.engine!=='epic')return
+    const skin=()=>tree??bodyColliders(support,{positions:frame.positions})[0].tree
+    clearNipples(positions,body,frame,skin,{slack:still?0:nightDesigns[item.type]?.clearance??.003})
   }
   function clear(){
     cancelFit()
@@ -226,6 +234,7 @@ export function createTailored(body,item,{refresh,identity,prepared}={}){
       const attrs=mesh.geometry.attributes
       attrs.uv.needsUpdate=attrs.occlusion.needsUpdate=true
       base=data.base;contacts=data.contacts;positions.set(base)
+      coverNipples(next)
       publish()
       refresh?.(true)
     }
@@ -293,7 +302,11 @@ export function createTailored(body,item,{refresh,identity,prepared}={}){
       previewNormals=null
     }
     previewPositions=null
-    if(!moved&&!dirty)return
+    // Nipple sliders reshape only the anatomy overlay, not frame.positions.
+    const nipples=body.engine==='epic'?JSON.stringify(frame.anatomy):''
+    if(!moved&&!dirty&&nipples===anatomyKey)return
+    anatomyKey=nipples
+    let tree
     if(moved){
       if(!last)last=p.slice()
       else last.set(p)
@@ -306,7 +319,7 @@ export function createTailored(body,item,{refresh,identity,prepared}={}){
         collar?.(frame,base)
         nightDesigns[item.type]?.pose?.(cut,ref,frame,body,base,item)
       }
-      const tree=bodyColliders(support,{positions:p})[0].tree
+      tree=bodyColliders(support,{positions:p})[0].tree
       project(tree,base,contacts,nightDesigns[item.type]?.clearance)
       if(applied){
         original.set(base)
@@ -336,6 +349,7 @@ export function createTailored(body,item,{refresh,identity,prepared}={}){
     for(const [i,target] of pins)lift(i,target)
     if(drag)lift(drag.index,drag.target)
     if(pins.size||drag)project(bodyColliders(support,{positions:p})[0].tree,positions,null,nightDesigns[item.type]?.clearance)
+    coverNipples(frame,tree)
     publish()
   }
   function publish(){

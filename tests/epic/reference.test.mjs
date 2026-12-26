@@ -4,6 +4,10 @@ import {rig} from '../../scripts/qa/shape.mjs'
 import {project,calculate} from '../../src/app/models.js'
 import {normalizeProject} from '../../src/app/storage.js'
 import {designControls} from '../../src/epic/design.js'
+import {refineUpperBody} from '../../src/epic/upper-body.js'
+import {animateIdentity} from '../../src/motion/frame.js'
+import {createRetargeter} from '../../src/motion/retarget.js'
+import {loadClip} from '../../src/motion/clip.js'
 const b=await rig(),native=b.native
 // Independent check of the local (unit-gain) and bilateral GUI mapping.
 function prior(key){
@@ -31,7 +35,10 @@ test('All studio designs start with the Creator solve and open without measureme
     assert.deepEqual(m.raw,state.raw,key)
     assert.deepEqual(m.creatorValues,state.values,key)
     if(!s.custom){
-      const bind=b.fitter.evaluate(state)
+      // Feminine bodies carry the upper-body refinement above the raw solve.
+      // Evan opens on exactly what the Creator solved.
+      const solved=b.fitter.evaluate(state),bind=refineUpperBody(b,solved)
+      assert.equal(bind===solved,key==='evan',key)
       assert.deepEqual(m.restPositions,bind.positions,key)
       assert.deepEqual(m.restJoints,bind.joints,key)
     }
@@ -77,5 +84,21 @@ test('A repeat drag uses Creator state and releasing every pin restores the iden
     const reset=calculate(b,s,{continueFit:true})
     assert.deepEqual(reset.raw,seed)
     assert.deepEqual(reset.restPositions,original)
+  }
+})
+
+test('Dynamic opens feminine shoulders by three degrees and plays Evan as recorded',async()=>{
+  const clip=await loadClip('Idle')
+  for(const [key,expected] of [['asian',3],['evan',0]]){
+    const s=project(key),m=calculate(b,{...s,pose:'a'})
+    let plain
+    const retargeter=(...args)=>{const convert=createRetargeter(...args);return (rotations,translations,d)=>{convert(rotations,translations,d);plain=d.slice()}}
+    const actor=animateIdentity(b,m,{...s,pose:'a'},clip,{faceTrack:false,retargeter}),kept=structuredClone(s)
+    actor.pose(1.5);actor.apply(kept)
+    for(const [i,name] of b.jointNames.entries()){
+      const before=[3,4,5].map(c=>plain[9*i+c]*180/Math.PI),after=kept.angles[name]??[0,0,0]
+      const turn=/^clavicle_[lr]$/.test(name)?expected:0
+      for(let c=0;c<3;c++)assert.ok(Math.abs(after[c]-before[c]-(c===2?turn:0))<1e-6,key+' '+name)
+    }
   }
 })

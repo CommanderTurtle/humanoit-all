@@ -75,6 +75,7 @@ varying vec4 vShade;
 uniform bool nativeTiles;
 ${footSkinGLSL}
 ${handSkinGLSL}
+uniform vec4 nipples,anatomyL,anatomyR,nippleFrameL,nippleFrameR,anatomyCreaseL,anatomyCreaseR;
 #ifdef STUDIO_PREVIEW
 uniform float studioOpacity;
 uniform vec3 studioClayTint;
@@ -132,6 +133,57 @@ float nasalAccess(float visibility){
 float nasalAperture(float access){
  return mix(.014,.77,access*access);
 }
+// Areolae, nipples and vulva in neutral metres, so they follow body shape
+// sliders and poses. Pigment only; studio/anatomy-mesh.js adds the volume.
+void anatomy(inout SkinSample t,vec3 p,inout float cavity){
+ float x=abs(p.x),sx=p.x<0.?-1.:1.;
+ vec2 c=p.x<0.?nipples.zw:nipples.xy;
+ // Local tangent-plane coordinates compensated for curvature and anisotropic
+ // stretch (x: cz, y: cosA, z: sinA, w: aniso) so pigment matches the mesh.
+ vec4 fr=p.x<0.?nippleFrameR:nippleFrameL;
+ float dx=x-c.x,dz=p.z-fr.x;
+ vec3 d=vec3((dx*fr.y-dz*fr.z)*fr.w,(p.y-c.y)/max(.5,fr.w),dx*fr.z+dz*fr.y);
+ float r=length(d),front=step(0.,p.z);
+ // x areola scale, y nipple scale, z hue (-1 pink, 1 brown), w darkness.
+ vec4 k=p.x<0.?anatomyR:anatomyL;
+ // x areolaCrease (0..1), y areolaEdge (-1..1), z nippleCrease (0..1).
+ vec4 cr=p.x<0.?anatomyCreaseR:anatomyCreaseL;
+ float edge=cr.y,ac=max(0.,cr.x),nc=max(0.,cr.z);
+ float ra=.017*k.x,rn=.0058*k.y;
+ float areola=(1.-smoothstep((.011+.0048*edge)*k.x,(.0195-.0028*edge)*k.x,r))*front;
+ float nipple=(1.-smoothstep(.0042*k.y,.0062*k.y,r))*front;
+ vec3 tint=mix(vec3(.8,.62,.58),k.z<0.?vec3(.86,.6,.63):vec3(.72,.56,.46),abs(k.z));
+ float dark=1.+.8*k.w;
+ t.pigment=mix(t.pigment,t.pigment*pow(tint,vec3(dark)),areola*(.75+.25*smoothstep(.016*k.x,.006*k.x,r)));
+ t.pigment=mix(t.pigment,t.pigment*pow(vec3(.86,.72,.68),vec3(dark)),nipple);
+ t.rough=mix(t.rough,t.rough*.9,areola);
+ // Periareolar and nipple-base sulcus: fine micro-normal slope and subtle
+ // cavity occlusion (also baked into exported normal and albedo maps).
+ if((ac>0.||nc>0.)&&front>.5&&r>1.e-5&&r<1.5*ra){
+   float invR=1./r;
+   vec3 gradR=vec3((d.x*fr.y*fr.w+d.z*fr.z)*sx,d.y/max(.5,fr.w),(-d.x*fr.z*fr.w+d.z*fr.y))*invR;
+   if(ac>0.){
+     float wA=(.14-.04*edge)*ra,dr=(r-1.02*ra)/max(1.e-5,wA),g=exp(-dr*dr);
+     t.relief.slope+=gradR*(.0007*ac*2.*dr/max(1.e-5,wA)*g);
+     cavity*=1.-.36*ac*g;
+   }
+   if(nc>0.){
+     float wN=.22*rn,dr=(r-1.06*rn)/max(1.e-5,wN),g=exp(-dr*dr);
+     t.relief.slope+=gradR*(.00055*nc*2.*dr/max(1.e-5,wN)*g);
+     cavity*=1.-.46*nc*g;
+   }
+ }
+ // Vulva along the midline from the mons to the perineum.
+ float along=(1.-smoothstep(.806,.834,p.y))*smoothstep(-.018,-.006,p.z)*(1.-smoothstep(.15,.17,p.z));
+ float cleft=exp(-pow(x/.0022,2.));
+ // Labia volume is mesh (studio/anatomy-mesh.js). Only the narrow
+ // groove is finer than the refined edges.
+ t.relief.slope.x+=.0012*cleft*2.*x/.00000484*sx*along;
+ float vulva=(1.-smoothstep(.013,.02,x))*along;
+ t.pigment=mix(t.pigment,t.pigment*vec3(.88,.75,.73),vulva);
+ t.pigment=mix(t.pigment,t.pigment*vec3(.66,.42,.42),cleft*along*.75);
+ cavity*=1.-.6*cleft*along;
+}
 SurfaceInfo surfaceAt(float facing,float nasal) {
  vec3 p=vForm; float y=p.y; float x=abs(p.x);
  float shade=clamp(vShade.x,0.,1.);
@@ -142,6 +194,10 @@ SurfaceInfo surfaceAt(float facing,float nasal) {
  float bounce=lipBounce*exp(-dot(upper,upper))*(1.-vFeatures.y)*(1.-clayMode);
  shade=mix(shade,1.,bounce);
  cavity=mix(cavity,1.,bounce);
+ vec2 lid=(vec2(x,y)-vec2(.032,1.612))/vec2(.024,.012);
+ float lidOpen=smoothstep(1.4,.5,dot(lid,lid))*smoothstep(.075,.092,p.z);
+ shade=mix(shade,1.,lidOpen);
+ cavity=mix(cavity,1.,lidOpen);
  SkinSample tissue=sampleSkin(p,skinColor*vPigment);
  SkinMotion motion=moveSkin(tissue,p);
  CustomChannels mapped=applyMaps(tissue.pigment,tissue.rough,cavity,shade);
@@ -159,6 +215,7 @@ SurfaceInfo surfaceAt(float facing,float nasal) {
  footSkin(tissue,p,paint.specular,footRecess);
  vec2 calf=calfSkin(tissue,p);
  handSkin(tissue,p);
+ anatomy(tissue,p,cavity);
  if(shinDefinition>0.)tissue.relief.slope+=shinSlope(p);
  // The face map here carries no cheek pigment. Carry a warm tissue
  // colour into the separate albedo, with its own ambient visibility.
@@ -251,6 +308,10 @@ export async function createSurface(body,{studio=false}={}){
     studioClayTint:{value:new T.Color()},studioClayRoughness:{value:.63},
     ...overrides.uniforms,...makeup.uniforms,...complexion.uniforms,...skin.uniforms,skinRenderFlags:{value:new T.Vector2(1,1)},
     shinDefinition:{value:0},
+    nipples:{value:new T.Vector4(.0725,1.242,.0725,1.242)},
+    anatomyL:{value:new T.Vector4(1,1,0,0)},anatomyR:{value:new T.Vector4(1,1,0,0)},
+    nippleFrameL:{value:new T.Vector4(.11,1,0,1)},nippleFrameR:{value:new T.Vector4(.11,1,0,1)},
+    anatomyCreaseL:{value:new T.Vector4(0,0,0,0)},anatomyCreaseR:{value:new T.Vector4(0,0,0,0)},
     calfForce:{value:[new T.Vector4(0,0,0,0),new T.Vector4(0,0,0,0)]},
     calfFit:{value:[new T.Vector4(0,0,0,0),new T.Vector4(0,0,0,0)]},
     calfSurface:{value:[new T.Vector4(0,0,0,0),new T.Vector4(0,0,0,0)]},

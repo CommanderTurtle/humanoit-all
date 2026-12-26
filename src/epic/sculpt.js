@@ -9,7 +9,8 @@ import {silhouette} from './silhouette.js'
 export const localControls=[
  ['contour','Reference contour',0,100],['shinDefinition','Shin definition',0,100],['ankles','Ankle width'],['feet','Foot width'],
  ['length','Foot length'],['instep','Instep'],['head','Head size'],['taper','Waist taper'],
- ['deltoid','Shoulder cap'],['armProfile','Upper arm profile'],['forearmProfile','Forearm profile'],['posture','Upper back'],['abdomen','Abdomen'],['hands','Hand size']
+ ['deltoid','Shoulder cap'],['armProfile','Upper arm profile'],['forearmProfile','Forearm profile'],
+ ['forearmTaper','Forearm taper',-35,35],['wristTaper','Wrist taper',-35,35],['posture','Upper back'],['abdomen','Abdomen'],['hands','Hand size']
 ]
 const cubic=(values,x)=>{
   const i=Math.floor(x),u=x-i
@@ -88,8 +89,11 @@ export function createSculptor(data){
         if(y<.14&&(width||length||instep))foot(p,i,side,smooth(.14,.04,y))
       }else if(y>1.39&&head)resize(p,i,0,4,head*data.regions.head[k])
       else if(x>.375&&hands)resize(p,i,side,2,hands*data.regions.hand[k])
-      if(post&&x<.21&&z<.02&&y>1.03&&y<1.52){
-        p[i+2]+=post*.033*bell(y,1.343,.105)*smooth(-.016,-.081,z)*smooth(.194,.085,x)
+      if(post&&x<.24&&z<.02&&y>1.03&&y<1.55){
+        // Smoothly straighten the upper thoracic/nape hunch across the shoulder blades
+        // without leaving a step between the shoulders and upper back.
+        const hump=bell(y,1.375,.115)+.35*bell(y,1.455,.065)
+        p[i+2]+=post*.030*hump*smooth(-.012,-.078,z)*smooth(.235,.095,x)
       }
       if(abd&&y>.805&&y<1.18&&x<.16&&z>.04){
         p[i+2]+=abd*.027*bell(y,.961,.092)*smooth(.148,.053,x)*smooth(.047,.124,z)

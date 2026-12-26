@@ -64,6 +64,47 @@ export function torsoPanel(ctx,measurements,pin,factor,lower){
       })
     })
     row.dataset.search=keywords.split(' ').map(name=>name+' '+c.label).join(' ')
+    if(!lower&&c.id==='tilt'){
+      // Inline checkmark right beside "Breast tilt" lets the user decouple
+      // upper-slope/under-breast pitch from lower-pole fanning (Lower splay).
+      const splitBox=document.createElement('label')
+      splitBox.className='param-split'
+      splitBox.style.cssText='display:inline-flex;align-items:center;gap:4px;margin-left:6px;font-size:11px;opacity:.8;cursor:pointer;user-select:none'
+      splitBox.title='Control Breast tilt and Lower splay separately'
+      const cb=document.createElement('input')
+      cb.type='checkbox'
+      cb.setAttribute('aria-label','Split breast tilt and lower splay')
+      cb.onchange=()=>ctx.edit(s=>{
+        const shape=s.detail.breasts??={}
+        shape.physics??=physicsSettings()
+        if(cb.checked){
+          shape.splitTilt=true
+          // Preserve the current visual shape when splitting out Lower splay.
+          for(const k of ['left','right']){
+            const t=shape[k]?.tilt??0
+            if(t&&!(shape[k]?.splay))(shape[k]??={}).splay=Math.round(t*.75)
+          }
+        }else{
+          delete shape.splitTilt
+          for(const k of ['left','right'])if(shape[k])delete shape[k].splay
+        }
+        const result=validate(shape)
+        if(result)s.detail.breasts=result
+        else delete s.detail.breasts
+      },'commit',{torso:key,updateReadings})
+      const txt=document.createElement('span')
+      txt.textContent='Split'
+      splitBox.append(cb,txt)
+      const labelEl=row.querySelector('.param-label')
+      if(labelEl)labelEl.after(splitBox)
+      ctx.watch(()=>{cb.checked=ctx.s.detail.breasts?.splitTilt===true})
+    }
+    if(!lower&&c.id==='splay'){
+      ctx.watch(()=>{
+        const b=ctx.s.detail.breasts
+        row.hidden=!(b?.splitTilt===true||b?.left?.splay||b?.right?.splay)
+      })
+    }
     return row
   })
   const physics=()=>ctx.s.detail[key]?.physics

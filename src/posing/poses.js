@@ -37,6 +37,11 @@ export function configure(data){
       set('pelvis',0,0,-19)
       torso(0,0,-11)
       set('neck_01',0,0,8);set('neck_02',0,0,6);set('head',0,0,10)
+    }else if(pose==='relaxed'){
+      // Negative pitch leans forward. A small settle brings the neck, head and
+      // shoulders over the ankles, and the neck keeps the gaze level.
+      torso(0,0,-1.5)
+      set('neck_01',0,0,.75);set('head',0,0,.75)
     }else if(pose==='contrapposto'){
       set('pelvis',-6,-5,0)
       torso(15,10,1)
@@ -53,7 +58,7 @@ export function configure(data){
         arm([0,-13,0],[0,-39.7,1.5],36.647)
         finger=-.88
       }else if(pose==='relaxed'){
-        arm([0,1.6,-3],[-6,28,11],23,[-7,0,-4])
+        arm([0,0,-3],[-1,27,0],10,[-1,0,0])
         finger=-.38
       }else if(pose==='reach'){
         arm([-3,-31,0],[-8,-87,-5],25,[-8,0,-4])

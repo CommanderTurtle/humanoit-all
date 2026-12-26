@@ -7,6 +7,17 @@ import { tapeSamples, readMeasures } from '../epic/tapes.js'
 import { point, unit, sub, cross } from './slices.js'
 
 const bell = (x, c, r) => smooth(r, 0, Math.abs(x - c))
+export const armBone = /^(upperarm|lowerarm|wrist|hand|middle|index|ring|pinky|thumb|elbow)_/
+// How far a point follows the shoulder girdle. It eases in through the upper
+// back and stays 1 along the whole arm, so each arm translates as a unit.
+// Lateral distance and height are in neutral anchor metres.
+export function armCarry(lateral, ay, bone = false) {
+  const shaft = bone
+    ? 1
+    : smooth(0.162, 0.246, lateral) * Math.max(smooth(1.1, 1.25, ay), smooth(0.207, 0.303, lateral))
+  const yoke = smooth(0.025, 0.179, lateral) * smooth(1.171, 1.401, ay) * smooth(1.515, 1.432, ay)
+  return shaft + (1 - shaft) * yoke
+}
 function handFrame(data, rest, suffix) {
   const joint = (key) => point(rest.joints, data.jointNames.indexOf(key + suffix))
   const wrist = joint('hand'),
@@ -66,11 +77,7 @@ export function applySurveyCorrection(data, rest, detail, remeasure = true, neck
     }
     // Changing tape 21 alone can inflate the rear deltoid. Spread the
     // added clavicle span through the upper back, translating each arm as a unit.
-    const shaft = armJoint
-      ? 1
-      : smooth(0.162, 0.246, lateral) * Math.max(smooth(1.1, 1.25, ay), smooth(0.207, 0.303, lateral))
-    const yoke = smooth(0.025, 0.179, lateral) * smooth(1.171, 1.401, ay) * smooth(1.515, 1.432, ay)
-    const arm = shaft + (1 - shaft) * yoke
+    const arm = armCarry(lateral, ay, armJoint)
     if(profile)dz+=profile(y,z,arm,lateral,ay,joint)
     dx += sign * 0.5 * shoulderSpan * arm
     let rise = calfLength * smooth(108, 414, y)
@@ -126,7 +133,7 @@ export function applySurveyCorrection(data, rest, detail, remeasure = true, neck
   const anchorScale = 1.72 / extent(rest.positions)[1]
   for (let i = 1; i < data.jointNames.length; i++) {
     const name = data.jointNames[i]
-    const arm = /^(upperarm|lowerarm|wrist|hand|middle|index|ring|pinky|thumb|elbow)_/.test(name)
+    const arm = armBone.test(name)
     move(joints, i * 3, rest.joints[i * 3] * anchorScale, rest.joints[i * 3 + 1] * anchorScale, arm, true)
   }
   if (!remeasure) return {...rest, positions:p, joints, surveyCorrection:true}

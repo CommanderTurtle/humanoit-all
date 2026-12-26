@@ -117,3 +117,24 @@ test('relaxBreastUVs preserves neutral UVs and reduces stretch distortion withou
   }
   assert.ok(distortion(outUV)<distortion(baseUV),'expected UV relaxation to reduce texel-density distortion')
 })
+
+test('globe-math nipple tracking follows breast rotation, tilt, and gravity across the 3D mound',()=>{
+  const cols=33,rows=27,anchor=[],triangles=[]
+  for(let j=0;j<rows;j++)for(let i=0;i<columns(cols);i++){
+    const x=(i-16)*.01,y=1.11+j*.01
+    anchor.push(x,y,.1+.05*Math.exp(-((Math.abs(x)-.08)**2+(y-1.24)**2)/.002))
+    if(i&&j){const a=j*cols+i;triangles.push(a-cols-1,a-cols,a,a-cols-1,a,a-1)}
+  }
+  function columns(n){return n}
+  const positions=Float32Array.from(anchor),n=surfaceNormals(positions,Uint32Array.from(triangles))
+  const nipFor=detail=>anatomyFrame(positions,{positions,normals:n,restPositions:positions,anatomy:anatomySettings({breasts:{left:detail,right:detail}})}).nip
+  const base=nipFor({})
+  const rotOut=nipFor({rotation:100}),rotIn=nipFor({rotation:-100})
+  const tiltDown=nipFor({tilt:100}),tiltUp=nipFor({tilt:-100})
+  const gravDown=nipFor({gravity:100})
+  assert.ok(rotOut[0]>base[0]+.004,'positive rotation rolls nipple outward')
+  assert.ok(rotIn[0]<base[0]-.004,'negative rotation rolls nipple inward')
+  assert.ok(tiltDown[1]<base[1]-.003,'positive tilt rolls nipple downward')
+  assert.ok(tiltUp[1]>base[1]+.002,'negative tilt rolls nipple upward')
+  assert.ok(gravDown[1]<base[1]-.003,'positive gravity rolls nipple downward')
+})

@@ -8,10 +8,12 @@ export const breastControls=[
   ['roundness','Roundness',-100,100,'%','Change the transition from a tapered profile to a rounded one.'],
   ['upper','Upper fullness',-100,100,'%','Shape the upper curve toward the collarbone.'],
   ['topSlope','Upper slope',-100,100,'%','Angle the upper slope from a concave ski-slope (negative) to a full high slope (positive).'],
+  ['upperWidth','Upper slope width',-100,100,'%','Narrow the upper mammary slopes into a sleek teardrop (negative) or broaden them across the upper chest (positive).'],
   ['lower','Lower fullness',-100,100,'%','Adjust fullness above the lower fold.'],
   ['underDepth','Under-breast depth',-100,100,'%','Deepen or soften the lower-pole overhang and inframammary crease.'],
   ['tilt','Breast tilt',-100,100,'%','Tilt the upper slope inward while fanning and rounding the lower pole out (positive), or lift fullness upward and tuck under (negative).'],
   ['splay','Lower splay',-100,100,'%','Fan the lower-outer poles outward (positive) or tuck them closer together (negative) independently of tilt.'],
+  ['rotation','Breast rotation',-100,100,'%','Rotate the breast globe and nipple outward toward the sides (positive) or inward toward the midline (negative).'],
   ['innerSlope','Inner slope',-100,100,'%','Control the steepness and depth of the inner slope toward the sternum.'],
   ['sideShape','Side fullness',-100,100,'%','Round the outer side contour outward or tuck it closer to the ribs.'],
   ['lift','Lift',-15,20,'mm','Move the whole shape up or down.'],
@@ -66,8 +68,18 @@ export function anatomySettings(detail){
     // Arousal is one coupled change: a taller, tighter nipple on a smaller,
     // flatter areola.
     const e=v('nippleErect'),t=v('nippleShape'),tight=areola*(1-.15*e)
+    // Globe-math pole orientation (yaw, pitch in radians): every breast shape
+    // slider organically rotates the pole ray along the 3D breast globe so the
+    // nipple & areola follow breast rotation, tilt, gravity, splay and cleavage
+    // instead of staying anchored to a fixed spot.
+    const split=b?.splitTilt===true,tiltV=v('tilt')
+    const splayV=clamp((split?0:.7*tiltV)+v('splay'),-1,1)
+    const deg=Math.PI/180
+    const globeYaw=clamp(18+22*v('rotation')+13*v('direction')+9*splayV-7*v('cleavage')-4*v('innerSlope')+5*v('sideShape'),-12,52)*deg
+    const globePitch=clamp(5-15*tiltV-13*v('gravity')+5*v('lower')+4*v('underDepth')-4*v('upper')-4*v('topSlope'),-32,26)*deg
     return {areola:tight,puff:(1+v('areolaPuff'))*(1-.3*e),cone:v('areolaCone'),
       areolaCrease:v('areolaCrease'),areolaEdge:v('areolaEdge'),nippleCrease:v('nippleCrease'),
+      globeYaw,globePitch,
       hue:v('areolaHue'),tone:v('areolaTone'),
       nipple:Math.min((1+v('nippleSize'))*(1-.1*e)*(1-(t>0?.25:.35)*t),1.6*tight),
       height:(1+v('nippleHeight')+.6*e)*(1+(t>0?.5:.45)*t),point:t,tilt:v('nippleTilt'),lift:v('nippleLift')/10,spread:v('nippleSpread')/10,labia:1+labia,mons}
@@ -152,13 +164,14 @@ export function footprint(patch,size=0){
 // lift, spacing, gravity, direction, cleavage) acts on the same smooth
 // footprint so sliders never collide with a hard cutoff or form a cone/shelf.
 function shapeCup(p,growth,sign,s,physics,splitTilt){
-  const {size=0,projection=0,width=0,roundness=0,upper=0,topSlope=0,lower=0,underDepth=0,tilt=0,splay=0,innerSlope=0,sideShape=0,lift=0,spacing=0,direction=0,cleavage=0}=s
+  const {size=0,projection=0,width=0,roundness=0,upper=0,topSlope=0,upperWidth=0,lower=0,underDepth=0,tilt=0,splay=0,rotation=0,innerSlope=0,sideShape=0,lift=0,spacing=0,direction=0,cleavage=0}=s
   const gravity=physics?0:(s.gravity||0)
   const big=size/100
   const vol=big<=1?big:1+.65*(big-1)
   const posVol=Math.max(0,vol)
   const g=gravity/100,uFull=upper/100,lFull=lower/100,rnd=roundness/100,cl=cleavage/100
-  const tSlope=topSlope/100,iSlope=innerSlope/100,uDepth=underDepth/100,sShape=sideShape/100
+  const tSlope=topSlope/100,uWidth=upperWidth/100,iSlope=innerSlope/100,uDepth=underDepth/100,sShape=sideShape/100
+  const rot=rotation/100
   // Coupled Breast tilt: positive tilts the upper slope inward/sleek while
   // rounding and fanning the lower pole outward; negative lifts fullness into
   // the upper pole and tucks the lower pole tight. When splitTilt is enabled,
@@ -174,8 +187,8 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
   const low=Math.max(.058,.072*(1+.30*posVol)+.020*Math.max(0,g)+.012*Math.max(0,lFull)+.016*Math.max(0,uDepth)+.014*Math.max(0,tiltEff)-.008*Math.max(0,-tiltEff)+Math.max(0,-yShift))
   const peak=-.009*posVol-.014*g-.009*tiltEff+yShift
   const wScale=1+.009*width
-  const wIn=Math.max(.055,.074*(1+.16*posVol+.14*iSlope-.05*Math.max(0,splayEff))*wScale)
-  const wOut=Math.max(.066,.098*(1+.24*posVol+.18*sShape+.10*splayEff)*wScale)
+  const wIn=Math.max(.055,.074*(1+.16*posVol+.14*iSlope-.05*Math.max(0,splayEff)-.08*rot)*wScale)
+  const wOut=Math.max(.066,.098*(1+.24*posVol+.18*sShape+.10*splayEff+.10*rot)*wScale)
   const baseAmp=.036*vol+.001*projection
   const amp=baseAmp<-.012?-.012+.007*Math.tanh((baseAmp+.012)/.007):baseAmp
   // Asymmetric lateral expansion: breasts round naturally outward along the
@@ -190,18 +203,22 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
   const turn=Math.sign(direction)*Math.min(Math.abs(.00014*direction)*(1+.45*posVol),Math.max(0,slack))
   const splayInCap=Math.max(0,wOut*.35-Math.max(0,-spreadOut))
   const splayAmp=splayEff>=0?.016*splayEff:-Math.min(.014*(-splayEff),splayInCap)
+  // Breast rotation rolls the globe outward (+rot) or inward (-rot) around the
+  // chest-wall root, clamped safely on the medial side so cups never cross.
+  const rotInCap=Math.max(0,wIn*.45-1.1*Math.max(0,-sShift)-Math.max(0,-spreadIn))
+  const rotLatAmp=rot>=0?.018*rot*(1+.3*posVol):-Math.min(.015*(-rot)*(1+.25*posVol),rotInCap)
   // BHUNP/CBBE-calibrated pole curvature: sleek anatomical upper slope (kUpper ~ 0.86)
   // flowing into a full, circular lower pole (kLower ~ 1.85) with a crisp curved IMF.
   const kLower=clamp(1.85+.24*lFull+.34*uDepth+.28*tiltEff+.20*Math.max(0,g)+.14*Math.min(1.5,posVol),.90,2.65)
   const kUpper=clamp(.86+.32*uFull+.38*tSlope-.34*tiltEff-.18*Math.max(0,g)-.12*Math.max(0,vol-.8),.55,2.20)
   for(const {i,s:lat,y,wall} of growth){
     if(y>=top||y<=-low)continue
-    // Anatomical teardrop taper: subtly narrower upper pole toward the clavicle,
-    // fuller circular lower-inner/lower-outer bowl, and a curved inframammary U-arc.
+    // Anatomical teardrop taper: upperWidth narrows (-100) or broadens (+100)
+    // the upper mammary slopes toward the collarbone & pectoral base.
     const upperT=smooth(-.01,.09,y-peak)
     const lowerBowl=1+.08*(1-upperT)
-    const wInEff=wIn*(1-.14*upperT)*lowerBowl
-    const wOutEff=wOut*(1-.09*upperT)*lowerBowl
+    const wInEff=wIn*clamp(1-(.14-.20*uWidth)*upperT,.56,1.28)*lowerBowl
+    const wOutEff=wOut*clamp(1-(.09-.22*uWidth)*upperT,.60,1.32)*lowerBowl
     const u=(lat-sShift)/(lat<sShift?wInEff:wOutEff)
     const up=y>peak
     const imfLift=.12*Math.min(1,u*u)+.05*smooth(0,-.7,u)
@@ -227,26 +244,29 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
     const dome=shape*wall
     const soft=profile(1.3)*wall
     // Gravity reduces upper-pole projection as tissue mass settles downward;
-    // tilt pitches the upper slope inward while projecting/rounding the lower pole.
+    // tilt pitches the upper slope inward while projecting/rounding the lower pole;
+    // rotation shifts Z fullness across the inner/outer halves as the globe yaws.
     const gravZ=(-.008*g*tUp-.003*Math.max(0,g))*dome
     const tiltZ=(-.010*tiltEff*tUp+.012*tiltEff*(1-tUp))*dome
+    const rotZ=.010*rot*(outer-inner)*dome
     // Under-breast tuck deepens the inframammary crease right along the lower rim.
     const qSigned=up?q:-q
     const imfTuck=uDepth>0?-.0055*uDepth*smooth(-.45,-.88,qSigned)*smooth(-1,-.82,qSigned)*wall:0
     // Upper/lower fullness, slope depth, roundness volume, and cleavage modulate the same smooth dome.
     const rndAmp=rnd>=0?.009*rnd*fullGlobe*wall:-.006*(-rnd)*(baseDome-tapered)*wall
-    const slopeZ=(.011*tSlope*tUp+.010*iSlope*inner+.011*sShape*outer+.012*uDepth*(1-tUp))*dome
+    const slopeZ=(.011*tSlope*tUp+.010*iSlope*inner+.011*sShape*outer+.012*uDepth*(1-tUp)+.005*uWidth*upperT*(inner+outer))*dome
     const poleAmp=amp*(1+.20*uFull*tUp+.22*lFull*(1-tUp))+.009*(uFull*tUp+lFull*(1-tUp))+.008*cl*inner
-    p[i+2]+=poleAmp*dome+rndAmp+slopeZ+gravZ+tiltZ+imfTuck
-    // 3D lateral rounding (asymmetric outward/medial expansion), spacing, direction, cleavage, sideShape, lower splay.
+    p[i+2]+=poleAmp*dome+rndAmp+slopeZ+gravZ+tiltZ+rotZ+imfTuck
+    // 3D lateral rounding, spacing, direction, cleavage, sideShape, lower splay,
+    // upper-slope width, and globe rotation.
     const spread=spreadIn+(spreadOut-spreadIn)*smooth(-.25,.25,u)
-    const rndLat=(.008*rnd+.011*sShape*outer-.006*iSlope*inner)*soft
+    const rndLat=(.008*rnd+.011*sShape*outer-.006*iSlope*inner+.010*uWidth*upperT)*soft
     // Lower splay fans the lower-outer pole outward while keeping the upper slope sleek.
     const lowerMask=smooth(.45,-.35,qSigned)
     const splayLat=splayAmp*lowerMask*soft*(.35+.65*outer)
     // Cleavage gathers the mid/lower-inner bowl softly inward without pinching the upper sternum.
     const clMask=inner*smooth(.85,-.15,qSigned)
-    const dx=(spread*soft+rndLat)*u+sShift*soft+turn*dome*dome+splayLat-.011*cl*clMask*soft
+    const dx=(spread*soft+rndLat)*u+sShift*soft+turn*dome*dome+rotLatAmp*dome+splayLat-.011*cl*clMask*soft
     const room=Math.max(0,.74*(sign*p[i]-.005))
     p[i]+=sign*(dx<0?(room>0?-room*Math.tanh(-dx/room):0):dx)
     // 3D vertical expansion: gentle upper lift, full lower-belly hang that anchors

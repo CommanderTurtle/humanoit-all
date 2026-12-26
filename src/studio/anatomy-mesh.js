@@ -123,28 +123,37 @@ function region(x,y,z,nip,rl,rr,mons){
   return ax<.032&&y<.85&&y>.6&&z>-.035&&z<.19||mons&&ax<.075&&y>.78&&y<.9&&z>-.01
 }
 
-// Centre each areola on the anatomical apex of the shaped breast globe, in
-// neutral coordinates. Breasts point ~20° outward and slightly upward (~8° on
-// an unsupported youthful dome, settling down under gravity), keeping the
-// nipple at the 45:55 upper:lower transition like BHUNP/CBBE instead of
-// sliding down onto the lower belly.
+// Centre each areola on the anatomical pole of the shaped 3D breast globe.
+// Instead of a fixed world ray (which anchors the nipple even as the breast
+// rotates, tilts, or droops), each side uses its dynamic (globeYaw, globePitch)
+// pole direction from anatomySettings so the nipple & areola glide smoothly
+// across the 3D breast surface with rotation, tilt, gravity, splay, and cleavage.
 const lists=new WeakMap()
 function breastList(anchor){
   if(!lists.has(anchor))lists.set(anchor,[...Array(anchor.length/3).keys()].filter(i=>{
     const x=Math.abs(anchor[3*i]),y=anchor[3*i+1],z=anchor[3*i+2]
-    return x>.03&&x<.14&&y>1.15&&y<1.34&&z>.05
+    return x>.025&&x<.155&&y>1.13&&y<1.35&&z>.045
   }))
   return lists.get(anchor)
 }
-const tip=(r,i)=>r[3*i+2]*.930+Math.abs(r[3*i])*.340+r[3*i+1]*.139
 function placeNipples(anchor,rest,anatomy){
   const breastVerts=breastList(anchor)
-  // A weighted centre of the furthest skin, not the single furthest vertex,
-  // so the nipple glides with the sliders instead of jumping.
+  const rays=['left','right'].map(side=>{
+    const f=anatomy?.[side]
+    const yaw=f?.globeYaw??(18*Math.PI/180),pitch=f?.globePitch??(5*Math.PI/180)
+    const cp=Math.cos(pitch)
+    return [cp*Math.sin(yaw),Math.sin(pitch),cp*Math.cos(yaw)]
+  })
+  const tip=(r,i,s)=>{
+    const [rx,ry,rz]=rays[s]
+    return Math.abs(r[3*i])*rx+r[3*i+1]*ry+r[3*i+2]*rz
+  }
+  // A weighted centre of the furthest skin along each breast's dynamic globe
+  // pole, so the nipple glides smoothly across the 3D globe without jumping.
   const far=[-Infinity,-Infinity],sum=[[0,0,0,0],[0,0,0,0]]
-  for(const i of breastVerts){const s=anchor[3*i]<0?1:0;far[s]=Math.max(far[s],tip(rest,i))}
+  for(const i of breastVerts){const s=anchor[3*i]<0?1:0;far[s]=Math.max(far[s],tip(rest,i,s))}
   for(const i of breastVerts){
-    const s=anchor[3*i]<0?1:0,w=Math.exp((tip(rest,i)-far[s])/.003),c=sum[s]
+    const s=anchor[3*i]<0?1:0,w=Math.exp((tip(rest,i,s)-far[s])/.004),c=sum[s]
     c[0]+=w*Math.abs(anchor[3*i]);c[1]+=w*anchor[3*i+1];c[2]+=w*anchor[3*i+2];c[3]+=w
   }
   const nip=[.0725,1.242,.0725,1.242],nipZ=[.11,.11],best=[-1,-1]

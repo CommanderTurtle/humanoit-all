@@ -1,5 +1,5 @@
 import {settleBreasts} from './breast-physics.js'
-import {formAmount,formGrid,formSliders,mix,pressMidline,restOnBody,shapeForm} from './breast-form.js'
+import {formAmount,formGrid,formSliders,mix,keepSide,pressMidline,restOnBody,shapeForm} from './breast-form.js'
 import {clamp,contact,smooth,topology} from '../math/mesh.js'
 
 export const breastControls=[
@@ -699,7 +699,9 @@ export function shapeBreasts(data,rest,input,bindings){
   // Last, so it bounds every slider above and not only cleavage.
   for(const {patch,form,amount} of forms){
     if(form.corner.length)relaxSternum(p,data,form.corner,1,4)
-    restOnBody(p,patch,form);pressMidline(p,patch,form,amount)
+    restOnBody(p,patch,form)
+    const band=pressMidline(p,patch,form,amount)
+    if(band?.length){relaxSternum(p,data,band,1.3,14);keepSide(p,band,patch.sign)}
   }
   const breastCages=physics?settleBreasts(p,pair,settings,rest.positions,bindings):null
   return {...rest,positions:p,breastCages}

@@ -116,7 +116,7 @@ function profileAt(percent){
 export function shapeForm(data,patch,p,out,settings){
   const {vol,round,amount}=formAmount(settings)
   if(!amount)return null
-  const held=new Float32Array(patch.growth.length),hangs=new Float32Array(patch.growth.length).fill(-1),inside=new Float32Array(patch.growth.length),corner=[];let n=0
+  const held=new Float32Array(patch.growth.length),hangs=new Float32Array(patch.growth.length).fill(-1),inside=new Float32Array(patch.growth.length),rim=new Float32Array(patch.growth.length),corner=[];let n=0
   // Roundness has the last word: at 100% every profile is the same sphere and
   // only its height on the chest still differs.
   const [base,deepen,height,...turn]=profileAt(settings.shapeProfile||0),free=1-round
@@ -179,7 +179,10 @@ export function shapeForm(data,patch,p,out,settings){
     if(!wideIn&&!wideOut&&!flank)return X
     const h=(Y-Cy)/crown,off=X-ridge,body=smooth(1.0,.82,t),high=smooth(.02,.62,h)*smooth(1.02,.55,h)
     if(off<0){
-      const k=high*(wideIn>0?wideIn*mix(.75,1.75,press):.32*wideIn)+(flank>0?mix(.14,.30,press):.16)*flank*smooth(-.75,-.1,h)*smooth(1.04,.80,h)
+      // Widening runs out gradually down the globe, or the contact would step
+      // back at mid height. It ends well before the fold.
+      const low=smooth(.15,-.45,h),ease=smooth(-.65,.60,h)*smooth(1.02,.55,h)*mix(1,smooth(.78,.45,t),low)
+      const k=(wideIn>0?ease*wideIn*mix(.75,1.75,press):high*.32*wideIn)+(flank>0?mix(.14,.30,press):.16)*flank*smooth(-.75,-.1,h)*smooth(1.04,.80,h)
       if(k<=0)return X-off*-k*body
       // It may press a little past the midline, where the contact flattens it.
       return X-contact(-off*k*body,Math.max(0,X+mix(-.004,.010,press)))
@@ -200,7 +203,7 @@ export function shapeForm(data,patch,p,out,settings){
     // ellipse becomes a rounded corner there.
     const pow=c<0&&q>0?square:2
     const E=pow===2?1/Math.sqrt(around(reach.map(x=>1/(x*x)),c,q)):((-c/reach[3])**pow+(q/reach[0])**pow)**(-1/pow),t=d/E
-    held[n]=amount*smooth(.78,1.04,t)
+    held[n]=amount*smooth(.78,1.04,t);rim[n]=smooth(.70,1.02,t)
     // Below, toward the midline, the fold, the sternum and the contact meet.
     const w=amount*press*smooth(.66,.88,t)*smooth(1.40,1.12,t)*smooth(.15,-.35,c)*smooth(.25,-.15,q)
     if(w>.01)corner.push(i/3,w)
@@ -242,7 +245,7 @@ export function shapeForm(data,patch,p,out,settings){
     }else if(slide(s,y)>0&&read(s,y,B)&&skin(s,y,A)){X+=A[0]-B[0];Y+=A[1]-B[1];Z+=A[2]-B[2]}
     out[i]+=amount*(sign*X-out[i]);out[i+1]+=amount*(Y-out[i+1]);out[i+2]+=amount*(Z-out[i+2]);n++
   }
-  return {held,hangs,inside,corner,read,center:[Cx,Cy,Cz],radius:R,amount}
+  return {held,rim,hangs,inside,corner,read,center:[Cx,Cy,Cz],radius:R,amount}
 }
 
 // Contact with the body. Where a breast hangs past its fold, the underside
@@ -270,12 +273,13 @@ export function restOnBody(p,patch,{hangs,inside,read,amount}){
 // contact. Each side stays in its own half, so no slider can push them through
 // each other. A side that does not reach the midline is left exactly as it was.
 export function pressMidline(p,patch,form,amount){
-  const {growth,sign}=patch,{held,center:[,cy,cz],radius:R}=form
+  const {growth,sign}=patch,{held,rim,center:[,cy,cz],radius:R}=form
   let deep=0
   for(const {i} of growth)deep=Math.max(deep,MIDLINE-sign*p[i])
-  if(deep<=0)return
+  if(deep<=0)return null
   // The edge of the contact is rounded, more so the harder the press.
-  const soft=Math.min(.005,.5*deep),d=Math.min(deep,.45*R)
+  // It spans about one mesh cell, or it would zigzag from vertex to vertex.
+  const soft=Math.min(.014,.5*deep),d=Math.min(deep,.45*R)
   // Volume of the flattened cap, spread over the skin beside the contact.
   const swell=amount*Math.min(.13,d*d*(R-d/3)/(R*R*R))
   for(let k=0;k<growth.length;k++){
@@ -283,5 +287,22 @@ export function pressMidline(p,patch,form,amount){
     const near=smooth(.95*R,0,u)*(1-held[k])*swell
     p[i+1]+=near*(p[i+1]-cy);p[i+2]+=near*Math.max(0,p[i+2]-cz)
     if(u<soft)p[i]=sign*(MIDLINE+(u<=-soft?0:(u+soft)**2/(4*soft)))
+  }
+  // Skin on and just outside the contact, for a last even smoothing.
+  const band=[],full=amount*smooth(0,.006,deep)
+  for(let k=0;k<growth.length;k++){
+    const i=growth[k].i,w=full*smooth(.050,.012,sign*p[i])*smooth(.95,.55,rim[k])
+    if(w>.01)band.push(i/3,w)
+  }
+  return band
+}
+
+// Smoothing eases the two sides slightly apart. Press them lightly together
+// again, and keep every point on its own side.
+export function keepSide(p,band,sign){
+  const soft=.0015
+  for(let k=0;k<band.length;k+=2){
+    const i=3*band[k],x=sign*p[i],u=x-MIDLINE-.0028*Math.min(1,4*band[k+1])*smooth(.040,.006,x)
+    p[i]=sign*(MIDLINE+(u<=-soft?0:u<soft?(u+soft)**2/(4*soft):u))
   }
 }

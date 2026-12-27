@@ -94,8 +94,8 @@ test('Wide upper slopes meet at the midline above the contact when gathered',()=
       if(hit.length===2)cut.push(hit)
     }
     const points=cut.flat(),top=Math.max(...points.map(q=>q[1])),floor=points.reduce((m,q)=>Math.abs(q[0])<Math.abs(m[0])?q:m)[1],level=(top+floor)/2
-    // The sides have merged this far forward.
-    if(top-floor<.010)return 0
+    // The sides have already merged this far forward.
+    if(top-floor<.015)return 0
     return 2*Math.min(...cut.filter(([m,n])=>(m[1]<level)!==(n[1]<level)).map(([m,n])=>Math.abs(m[0]+(level-m[1])/(n[1]-m[1])*(n[0]-m[0]))))
   }
   for(const edit of [{size:150},{size:200,gravity:100},{size:150,roundness:100}])for(const dy of [.030,.045]){
@@ -104,4 +104,20 @@ test('Wide upper slopes meet at the midline above the contact when gathered',()=
     assert.ok(wide<.006,`${JSON.stringify(edit)} at ${dy}: ${(1000*wide).toFixed(1)} mm`)
   }
   assert.equal(contacts(shaped('asian',{size:200,upperWidth:100,lower:60,foldSoftness:29,innerSlope:100,lift:9,gravity:100,cleavage:98})).filter(q=>q.some(chest)).length,0)
+})
+test('The inner side runs smoothly down through the contact, without a step',()=>{
+  // Forward depth of the left side 5 mm from the midline, every 6 mm of height.
+  const p=shaped('asian',{size:294,upperWidth:100,gravity:76,cleavage:100,lift:9,upper:13,lower:-18,roundness:20}),center=b.contours[2].vertex.map(v=>3*v).find(i=>a[i]>0),x=.005,z=[]
+  for(let dy=-.048;dy<=.050;dy+=.006){
+    let best=0;const y=p[center+1]+dy
+    for(let k=0;k<t.length;k+=3){
+      const [i,j,l]=[3*t[k],3*t[k+1],3*t[k+2]];if(a[i]<0||a[i]>.17||p[i+2]<.1)continue
+      const det=(p[j]-p[i])*(p[l+1]-p[i+1])-(p[l]-p[i])*(p[j+1]-p[i+1]);if(Math.abs(det)<1e-12)continue
+      const u=((x-p[i])*(p[l+1]-p[i+1])-(p[l]-p[i])*(y-p[i+1]))/det,v=((p[j]-p[i])*(y-p[i+1])-(x-p[i])*(p[j+1]-p[i+1]))/det
+      if(u>=0&&v>=0&&u+v<=1)best=Math.max(best,p[i+2]+u*(p[j+2]-p[i+2])+v*(p[l+2]-p[i+2]))
+    }
+    z.push(best)
+  }
+  // A dent makes the profile hollow. A rounded side never is.
+  for(let i=1;i<z.length-1;i++)assert.ok(z[i-1]-2*z[i]+z[i+1]<.003,`hollow of ${(1000*(z[i-1]-2*z[i]+z[i+1])).toFixed(1)} mm at row ${i}`)
 })

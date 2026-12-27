@@ -4814,6 +4814,8 @@
   "Change the outer silhouette on each side.": "改变每一侧的外轮廓。",
   "Change the total span. Each side moves by half the setting.": "改变总跨度。每一侧移动该设定值的一半。",
   "Change the transition from a tapered profile to a rounded one.": "改变从渐尖轮廓到圆润轮廓的过渡。",
+  "Shape profile": "胸型轮廓",
+  "Cycle smoothly through breast profiles: 0% Natural Pear, 100% Full Round, 200% Heavy Teardrop, 300% Perky Athletic, 400% Bold Sculpted.": "在五种胸型间平滑切换：0% 自然梨形、100% 饱满圆润、200% 重感水滴、300% 挺拔运动、400% 立体塑形。",
   "Changes to the reference (optional)": "对参考图的修改（可选）",
   "Character right to character left": "从角色右侧到角色左侧",
   "Check a relationship to compare.": "勾选一项比例关系以进行对比。",
@@ -6047,5 +6049,10 @@
   "Control the steepness and depth of the inner slope toward the sternum.": "控制朝向胸骨的内侧坡度的陡峭程度与深度。",
   "Side fullness": "侧面饱满度",
   "Round the outer side contour outward or tuck it closer to the ribs.": "让外侧轮廓向外圆润，或向肋骨收拢。",
+  "Upper inner width": "上部内侧宽度",
+  "Upper outer width": "上部外侧宽度",
+  "Narrow or broaden the upper inner slope toward the sternum only.": "仅收窄或加宽朝向胸骨的上部内侧坡度。",
+  "Narrow or broaden the upper outer slope toward the shoulder and armpit only.": "仅收窄或加宽朝向肩部和腋窝的上部外侧坡度。",
+  "Control upper inner and outer slope width separately": "分别控制上部内侧与外侧坡度宽度",
   "Wrist width": "手腕宽度"
 }

@@ -25,8 +25,8 @@ test('Size grows both cups without changing apex spacing, rig or measurement tar
       // Volume grows in every direction. The apex keeps its span, comes
       // forward and settles a little under its own weight.
       assert.equal(before.restPositions[i],after.restPositions[i])
-      near(before.restPositions[i+1]-after.restPositions[i+1],.0056,.0003)
-      near(after.restPositions[i+2]-before.restPositions[i+2],.0126,.0003)
+      near(before.restPositions[i+1]-after.restPositions[i+1],0,.0012)
+      near(after.restPositions[i+2]-before.restPositions[i+2],.0110,.0004)
     }
     for(let i=0;i<b.anchor.length;i+=3){
       if(Math.abs(b.anchor[i])<.19&&b.anchor[i+1]>1.09&&b.anchor[i+1]<1.39&&b.anchor[i+2]>.052)continue
@@ -42,8 +42,9 @@ test('Independent shape controls, asymmetric edits, pose changes and project rel
     for(const x of [min,max]){
       s.detail.breasts={left:{[id]:x}}
       const m=calculate(b,s)
-      // Areola and nipple controls shape the studio overlay, never the body.
-      if(/^(areola|nipple)/.test(id)){
+      // Areola and nipple relief controls shape the studio overlay; nippleLift
+      // and nippleSpread organically resculpt the breast crown too.
+      if(/^(areola|nipple)/.test(id)&&id!=='nippleLift'&&id!=='nippleSpread'){
         assert.deepEqual(m.restPositions,base.restPositions,id)
         if(x)assert.notDeepEqual(m.anatomy.left,base.anatomy.left,id)
         assert.deepEqual(m.anatomy.right,base.anatomy.right,id)
@@ -57,7 +58,7 @@ test('Independent shape controls, asymmetric edits, pose changes and project rel
           changed++
         }
       }
-      assert.ok(changed>50,id)
+      if(x)assert.ok(changed>50,id)
     }
   }
   // Size widens and settles the cup, so check these two offsets by themselves.

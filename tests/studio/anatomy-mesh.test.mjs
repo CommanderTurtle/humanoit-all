@@ -130,11 +130,47 @@ test('globe-math nipple tracking follows breast rotation, tilt, and gravity acro
   const nipFor=detail=>anatomyFrame(positions,{positions,normals:n,restPositions:positions,anatomy:anatomySettings({breasts:{left:detail,right:detail}})}).nip
   const base=nipFor({})
   const rotOut=nipFor({rotation:100}),rotIn=nipFor({rotation:-100})
-  const tiltDown=nipFor({tilt:100}),tiltUp=nipFor({tilt:-100})
+  const tiltOut=nipFor({tilt:100}),tiltIn=nipFor({tilt:-100})
   const gravDown=nipFor({gravity:100})
   assert.ok(rotOut[0]>base[0]+.004,'positive rotation rolls nipple outward')
   assert.ok(rotIn[0]<base[0]-.004,'negative rotation rolls nipple inward')
-  assert.ok(tiltDown[1]<base[1]-.003,'positive tilt rolls nipple downward')
-  assert.ok(tiltUp[1]>base[1]+.002,'negative tilt rolls nipple upward')
+  assert.ok(tiltOut[0]>base[0]+.0015,'positive Z-axis tilt rolls nipple outward')
+  assert.ok(tiltIn[0]<base[0]-.0015,'negative Z-axis tilt rolls nipple inward')
   assert.ok(gravDown[1]<base[1]-.003,'positive gravity rolls nipple downward')
+})
+
+test('the nipple is refined into a round tip, joined to the skin without cracks, and reused while it stays close',()=>{
+  const columns=33,rows=27,anchor=[],triangles=[]
+  for(let j=0;j<rows;j++)for(let i=0;i<columns;i++){
+    const x=(i-16)*.012,y=1.09+j*.012
+    anchor.push(x,y,.1+.05*Math.exp(-((Math.abs(x)-.08)**2+(y-1.24)**2)/.002))
+    if(i&&j){const a=j*columns+i;triangles.push(a-columns-1,a-columns,a,a-columns-1,a,a-1)}
+  }
+  const body={anchor:Float32Array.from(anchor),triangles:Uint32Array.from(triangles)},positions=body.anchor
+  const frame={positions,normals:surfaceNormals(positions,body.triangles),restPositions:positions,anatomy:anatomySettings({})}
+  const {nip:[x,y,z,w],shape}=anatomyFrame(positions,frame),at={x,y,z,w},mesh=createAnatomyMesh(body)
+  const skin=mesh.update(frame,null,at,shape),radius=.0058*shape.left.nipple
+  let across=0
+  for(let i=0;i<skin.count;i++)if(Math.hypot(skin.positions[3*i]-x,skin.positions[3*i+1]-y)<radius)across++
+  assert.ok(across>60,'only '+across+' points on the nipple')
+  // Every inner edge belongs to exactly two faces.
+  const edges=new Map(),t=skin.triangles
+  for(let k=0;k<t.length;k+=3)for(let e=0;e<3;e++){const i=t[k+e],j=t[k+(e+1)%3],id=Math.min(i,j)*1e6+Math.max(i,j);edges.set(id,(edges.get(id)??0)+1)}
+  const open=[...edges.values()].filter(n=>n===1).length
+  assert.equal(open,2*(columns-1)+2*(rows-1));assert.ok([...edges.values()].every(n=>n<3))
+  assert.equal(mesh.update(frame,null,{...at,x:x+.0004},shape),skin,'a small drag rebuilds nothing')
+})
+
+test('the areola stays on the front of the breast however far the gathering sliders go',()=>{
+  const columns=33,rows=27,anchor=[],triangles=[]
+  for(let j=0;j<rows;j++)for(let i=0;i<columns;i++){
+    const x=(i-16)*.01,y=1.11+j*.01
+    anchor.push(x,y,.1+.05*Math.exp(-((Math.abs(x)-.08)**2+(y-1.24)**2)/.002))
+    if(i&&j){const a=j*columns+i;triangles.push(a-columns-1,a-columns,a,a-columns-1,a,a-1)}
+  }
+  // The front pressed flat against the midline, as with every slider at its limit.
+  const positions=Float32Array.from(anchor),rest=positions.map((v,i)=>i%3===2&&Math.abs(positions[i-2])<.11&&Math.abs(positions[i-1]-1.24)<.04?Math.max(v,.149):v)
+  const detail={rotation:-100,cleavage:100,innerSlope:100,direction:-100}
+  const {nip}=anatomyFrame(positions,{positions:rest,normals:surfaceNormals(rest,Uint32Array.from(triangles)),restPositions:rest,anatomy:anatomySettings({breasts:{left:detail,right:detail}})})
+  assert.ok(nip[0]>.035&&nip[2]>.035,'centre at '+nip)
 })

@@ -21,9 +21,9 @@ function cage(surface,patch,settings,base,bindings){
   // Existing bodies were modelled upright. Remove an estimated fraction
   // of their original load, leaving the newly added volume unsupported.
   const preload=clamp(.54-.35*growth/.025,.12,.72)
-  return makeCage({apex,normal,tangent,width,height,depth,points,sign,preload,
+  return makeCage({apex,normal,tangent,width,height,depth,points,sign,preload,midline:true,
     mu:550*Math.pow(6,(cfg.firmness-50)/50),damping:4+.32*cfg.damping,
-    support:cfg.support*.01,gravity:9.81*(1+.008*(controls.gravity||0))},bindings)
+    support:cfg.support*.01,gravity:9.81*(1+.0025*(controls.gravity||0))},bindings)
 }
 
 export function settleBreasts(p,patches,settings,base,bindings){

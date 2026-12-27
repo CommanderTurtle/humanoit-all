@@ -1,4 +1,5 @@
 import {Quaternion,Vector3} from 'three'
+import {contact} from '../math/mesh.js'
 import {tissue} from './tissue.js'
 
 const vec=()=>new Vector3()
@@ -145,8 +146,11 @@ function pair(cages){
   return {reset,step,sims}
 }
 
-function transfer(c,p,delta,q,bind){
+function transfer(c,p,delta,q,t,bind){
   const d=vec(),v=vec(),local=vec()
+  const outward=c.midline&&!bind?vec().set(c.sign,0,0).applyQuaternion(q):null
+  const fwd=c.midline&&!bind?c.normal.clone().applyQuaternion(q):null
+  const minGap=.0014
   for(const pt of c.bindings){
     d.setScalar(0)
     for(let j=0;j<pt.weights.length;j++){
@@ -164,6 +168,24 @@ function transfer(c,p,delta,q,bind){
     const limit=c.limit??.033
     d.multiplyScalar(pt.edge*limit/Math.sqrt(limit*limit+d.lengthSq()))
     const i=pt.i
+    // Pose-safe midline barrier: evaluate clearance against the posed chest
+    // sagittal plane so flexed poses (squat, sitting, stride) cushion tissue
+    // smoothly instead of letting left and right sides cross.
+    if(outward){
+      const x0=(p[i]-t.x)*outward.x+(p[i+1]-t.y)*outward.y+(p[i+2]-t.z)*outward.z
+      const dxOut=d.dot(outward)
+      if(x0>minGap){
+        if(dxOut<0){
+          const push=-dxOut,moved=contact(push,x0-minGap),comp=push-moved
+          d.addScaledVector(outward,comp)
+          if(comp>0)d.addScaledVector(fwd,.35*comp*pt.edge)
+        }
+      }else if(x0+dxOut<minGap){
+        const fix=minGap-(x0+dxOut)
+        d.addScaledVector(outward,fix)
+        d.addScaledVector(fwd,.3*Math.min(fix,.008)*pt.edge)
+      }
+    }
     p[i]+=d.x;p[i+1]+=d.y;p[i+2]+=d.z
   }
 }
@@ -174,7 +196,7 @@ export function settleCages(p,cages){
   system.reset(q,zero)
   cages.forEach((c,i)=>{
     c.upright=system.sims[i].offsets()
-    transfer(c,p,c.upright,q,true)
+    transfer(c,p,c.upright,q,zero,true)
   })
   return cages
 }
@@ -205,7 +227,7 @@ export function cageMotion(body,rest,cages,joint){
         system.step(dt/count,rotation,translation)
       }
     }
-    for(let i=0;i<cages.length;i++)transfer(cages[i],frame.positions,sim[i].offsets(),q,false)
+    for(let i=0;i<cages.length;i++)transfer(cages[i],frame.positions,sim[i].offsets(),q,t,false)
     last=time;lastQ.copy(q);lastT.copy(t)
   }
   // A contact track can restore the state immediately before a sample.

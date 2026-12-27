@@ -199,7 +199,14 @@ export async function createFigure(body) {
     surface.shadows.update(group)
     setSurface(m)
     // Partial sculpt previews have no newly posed nails or toe normals.
-    if(!patch?.seated)patch=current.refinement
+    // Never reuse a stale subdivided anatomy patch whose vertices lag behind
+    // the live drag (which causes spike-stretching until release).
+    const hadAnatomy=!!patch?.seated
+    patch=current.refinement
+    if(hadAnatomy&&body.engine==='epic'&&body.anchor&&shape){
+      patch=anatomy.update(m,null,surface.uniforms.nipples.value,shape)
+      if(patch?.seated)setSurface(patch.seated)
+    }
     syncMapped()
   }
   function syncDigits(m,look){
@@ -219,7 +226,7 @@ export async function createFigure(body) {
       surface.uniforms.nipples.value.set(...info.nip)
       for(const [u,f] of [[surface.uniforms.anatomyL,shape.left],[surface.uniforms.anatomyR,shape.right]])u.value.set(f.areola,f.nipple,f.hue,f.tone)
       for(const [u,f] of [[surface.uniforms.nippleFrameL,shape.left],[surface.uniforms.nippleFrameR,shape.right]])u.value.set(f.cz,f.cosA,f.sinA,f.aniso)
-      for(const [u,f] of [[surface.uniforms.anatomyCreaseL,shape.left],[surface.uniforms.anatomyCreaseR,shape.right]])u.value.set(f.areolaCrease,f.areolaEdge,f.nippleCrease,0)
+      for(const [u,f] of [[surface.uniforms.anatomyCreaseL,shape.left],[surface.uniforms.anatomyCreaseR,shape.right]])u.value.set(f.areolaCrease,f.areolaEdge,f.nippleCrease,f.sinP??0)
     }
     updateCalfRelief(surface.uniforms,m)
     const settings=body.engine==='epic'&&coveredFootDetail(look.footDetail,m.digits)

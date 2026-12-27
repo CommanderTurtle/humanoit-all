@@ -23,7 +23,7 @@
 - **Globe-math nipple & areola tracking**: instead of staying anchored to a fixed world ray, the nipple and areola follow a dynamic 3D `(yaw, pitch)` pole computed from `Breast rotation`, `Breast tilt`, `Lower splay`, `Gravity`, `Direction`, `Cleavage`, and pole fullness—gliding smoothly across the curved 3D breast globe while manual `Nipple position`, `Nipple spacing`, and `Nipple tilt` layer cleanly on top.
 
 ### 2. High-Detail Areola, Nipple & Crease Controls (`src/studio/anatomy-mesh.js`, `src/studio/fabric.js`)
-- **3 mm localized viewport subdivision**: two-pass Phong-smoothed subdivision over the chest and pelvic regions for smooth 3D anatomical relief without altering base rig IDs or export topology.
+- **Localized viewport subdivision**: Phong-smoothed subdivision to 3 mm over the chest and pelvic regions, and below 1 mm around the nipple, for smooth anatomical relief without altering base rig IDs or export topology.
 - **Full independent parameter set**: `Areola size`, `Areola puffiness`, `Areola cone`, `Areola crease` (circular periareolar sulcus indentation & inner rim lip), `Areola edge` (soft feathered blend to crisp sculpted border), `Areola colour`, `Areola darkness`, `Nipple size`, `Nipple height` (including inverted), `Nipple crease` (base collar indentation groove), `Nipple shape`, `Nipple tilt`, `Nipple arousal`, `Nipple position`, and `Nipple spacing`, plus `Labia fullness` and `Mons` controls under Glutes.
 - **Shader micro-normals & export baking**: periareolar and nipple-base crease slopes and cavity occlusion render live in the viewport and bake cleanly into exported normal and albedo maps (`src/studio/bake.js`).
 
@@ -33,6 +33,7 @@
 
 ### 4. Dynamic Garment Clearance (`src/studio/anatomy-mesh.js`, `src/clothing/tailored.js`)
 - **`clearNipples`**: analytical, zero-simulation clearance pass that lifts close-fitting tailored tops smoothly over raised, tilted, or aroused nipples and large bust sizes (verified clear up to `Size 250%` across editor, release, and Dynamic poses).
+- **Fabric over tight curves**: stretch tops are fitted to the rounded skin and keep the middle of wide fabric faces off it, not just their corners (`src/clothing/stretch-fit.js`).
 
 ### 5. Upper-Body Posture, Wrist Contour & Head/Neck Proportions (`src/epic/upper-body.js`, `src/epic/posture.js`, `src/epic/proportions.js`)
 - Always-active thoracic/shoulder-blade posture easing and collarbone opening in Dynamic standing playback, smoothed dorsal/palmar wrist transition, independent `Head size` (`headScale`), `Upper neck width` (`neckTop`), and `Neck length` (`neckLength`) sliders, and soft-porcelain toe curl fix.

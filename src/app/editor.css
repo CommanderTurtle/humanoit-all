@@ -522,6 +522,12 @@ button.danger{color:#ed8a7e}button.primary.danger{background:#ae3755;color:white
 .param-tools .reset-value .ic{width:13px;height:13px}
 .param-tools .reset-value:disabled{opacity:.34;color:var(--sub)}
 .param.changed .param-label{color:var(--strong)}
+.param-split-cell{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.param-split{display:inline-flex;align-items:center;gap:3px;flex:none;height:18px;padding:0 6px;border-radius:999px;border:1px solid var(--line);background:var(--fill);color:var(--sub);font-size:10px;font-weight:500;letter-spacing:.02em;cursor:pointer;user-select:none;transition:background .12s,border-color .12s,color .12s}
+.param-split .split-glyph{font-size:10px;line-height:1;opacity:.85}
+.param-split:hover{color:var(--text);border-color:var(--pg-accent)}
+.param-split[aria-pressed=true]{color:var(--accent);background:var(--soft);border-color:var(--pg-accent)}
+.param.param-sub{padding-left:10px;border-left:2px solid var(--pg-accent);margin-left:2px}
 .param:has(.reset-value) .range-ends{margin-right:53px}
 .param:has(.reset-value):not(:has(.pin)) .range-ends{margin-right:29px}
 @container controls (max-width:350px){

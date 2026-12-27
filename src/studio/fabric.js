@@ -138,16 +138,21 @@ float nasalAperture(float access){
 void anatomy(inout SkinSample t,vec3 p,inout float cavity){
  float x=abs(p.x),sx=p.x<0.?-1.:1.;
  vec2 c=p.x<0.?nipples.zw:nipples.xy;
- // Local tangent-plane coordinates compensated for curvature and anisotropic
- // stretch (x: cz, y: cosA, z: sinA, w: aniso) so pigment matches the mesh.
+ // Local 3D orthonormal tangent-plane coordinates compensated for yaw (cosA/sinA),
+ // vertical pitch (sinP in cr.w), and anisotropic stretch (fr.w) so pigment
+ // matches the refined mesh even under max Gravity or large sizes.
  vec4 fr=p.x<0.?nippleFrameR:nippleFrameL;
- float dx=x-c.x,dz=p.z-fr.x;
- vec3 d=vec3((dx*fr.y-dz*fr.z)*fr.w,(p.y-c.y)/max(.5,fr.w),dx*fr.z+dz*fr.y);
+ vec4 cr=p.x<0.?anatomyCreaseR:anatomyCreaseL;
+ float dx=x-c.x,dy=p.y-c.y,dz=p.z-fr.x,an=max(.45,fr.w);
+ float sinP=cr.w,cosP=sqrt(max(0.,1.-sinP*sinP));
+ float du=(dx*fr.y-dz*fr.z)*an,dn0=dx*fr.z+dz*fr.y;
+ float dv=(dy*cosP-dn0*sinP)/an,dn=dy*sinP+dn0*cosP;
+ float rt=length(vec2(du,dv)),dnW=.35+.65*smoothstep(.025,.055,rt);
+ vec3 d=vec3(du,dv,dnW*dn);
  float r=length(d),front=step(0.,p.z);
  // x areola scale, y nipple scale, z hue (-1 pink, 1 brown), w darkness.
  vec4 k=p.x<0.?anatomyR:anatomyL;
- // x areolaCrease (0..1), y areolaEdge (-1..1), z nippleCrease (0..1).
- vec4 cr=p.x<0.?anatomyCreaseR:anatomyCreaseL;
+ // x areolaCrease (0..1), y areolaEdge (-1..1), z nippleCrease (0..1), w sinP.
  float edge=cr.y,ac=max(0.,cr.x),nc=max(0.,cr.z);
  float ra=.017*k.x,rn=.0058*k.y;
  float areola=(1.-smoothstep((.011+.0048*edge)*k.x,(.0195-.0028*edge)*k.x,r))*front;

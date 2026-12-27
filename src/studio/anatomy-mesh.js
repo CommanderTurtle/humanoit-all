@@ -2,7 +2,8 @@ import {layer} from '../extremities/nail-seat.js'
 import {normals,patchNormals,smooth} from '../math/mesh.js'
 
 // Viewport geometry for the areolae, nipples and vulva. Two subdivision
-// passes take the ~12 mm body edges to ~3 mm in these regions only. Heights
+// passes take the ~12 mm body edges to ~3 mm in these regions only, and two
+// more take the nipple itself below 1 mm. Heights
 // are defined in neutral anchor metres and pushed along the posed normal, so
 // the relief follows body sliders and poses. The fitted vertex IDs, rig,
 // clothing and export are unchanged.
@@ -16,46 +17,52 @@ export const anatomyDefaults={areola:1,nipple:1,puff:1,cone:0,height:1,areolaCre
 // anatomySettings. Negative heights turn the nipple inward.
 // Profile calibrated against BHUNP/CBBE anatomical measurements: a smooth
 // ~1.9 mm areola mound fading out ~21 mm from the axis, and a rounded ~4.8 mm
-// nipple dome with a soft collar fillet so there is no pinch ring on the
-// 3 mm subdivided mesh. Supports periareolar border crease/edge shaping and
+// nipple dome with a soft collar fillet so there is no pinch ring around it.
+// Supports periareolar border crease/edge shaping and
 // nipple-base sulcus indentation. Negative heights turn the nipple inward.
 export function nippleRelief(r,f){
   const A=f.areola??1,N=f.nipple??1,H=f.height??1,rn=.0058*N,ra=.017*A
   const edge=f.areolaEdge??0,ac=Math.max(0,f.areolaCrease??0),nc=Math.max(0,f.nippleCrease??0)
-  // Areola mound shape: soft feathered (-1), natural mound (0), crisp lip (+1).
-  const softMound=Math.exp(-((r/(.78*ra))**2))*(1-smooth(.82*ra,1.24*ra,r))
+  // BHUNP-calibrated areola mound: a broad, pillowy super-Gaussian cushion
+  // (full across the areola with a soft continuous roll-off into the breast
+  // dome) instead of a center-peaked Gaussian tent.
+  const softMound=Math.exp(-((r/(.90*ra))**2.6))*(1-smooth(.80*ra,1.30*ra,r))
   const crispMound=1-smooth((.84+.04*Math.max(0,edge))*ra,(1.06-.04*Math.max(0,edge))*ra,r)
-  const wideMound=Math.exp(-((r/(.96*ra))**2))*(1-smooth(.55*ra,1.35*ra,r))
+  const wideMound=Math.exp(-((r/(1.04*ra))**2.2))*(1-smooth(.60*ra,1.38*ra,r))
   const mound=edge>=0?softMound+(crispMound-softMound)*edge:softMound+(wideMound-softMound)*(-edge)
-  let h=.0019*Math.max(0,f.puff??1)*mound
+  let h=.0021*Math.max(0,f.puff??1)*mound
   // Periareolar rim indentation (sulcus) and subtle inner rim highlight lip.
   if(ac>0){
     const wA=(.16-.045*edge)*ra
     h-=.0014*ac*Math.exp(-(((r-1.02*ra)/wA)**2))
     h+=.00045*ac*Math.exp(-(((r-.84*ra)/(.15*ra))**2))
   }
-  // A soft cone under the nipple, with no kink at its rim.
-  if(f.cone>0&&r<ra)h+=.0045*f.cone*(1-r/ra)**1.6
+  // Smooth C2 dome-cone under the nipple (zero derivative at both r=0 and r=ra
+  // so high Areola cone settings never kink or distort the nipple collar).
+  if(f.cone>0&&r<ra)h+=.0042*f.cone*Math.pow(1-(r/ra)**2,1.5)
   // Nipple-to-areola base indentation groove (collar sulcus).
   if(nc>0)h-=.0011*nc*Math.exp(-(((r-1.06*rn)/(.24*rn))**2))
   const point=Math.max(0,f.point??0)
-  if(H>0)h+=.0048*H*(1-smooth((.58-.32*point)*rn,(1.22-.15*point)*rn,r))*(1-(.34+.26*point)*Math.min(1,r/rn)**2)
+  if(H>0)h+=.0048*H*(1-smooth((.55-.3*point)*rn,(1.32-.2*point)*rn,r))*(1-(.3+.3*point)*Math.min(1,r/rn)**2)
   // Inverted: a narrower pit with a raised lip where the nipple folds in.
   else if(H<0)h+=.006*H*(1-smooth(.2*rn,.85*rn,r))-.0008*H*Math.exp(-(((r-rn)/(.35*rn))**2))
   return h
 }
 
-// Local tangent-plane distance from a nipple centre in neutral metres,
-// compensated for breast curvature (cosA/sinA) and anisotropic skin stretch
-// (aniso = sqrt(stretchU/stretchV)) so the areola and nipple stay circular on
-// the shaped 3D breast instead of stretching into ovals.
+// Local 3D orthonormal tangent-plane distance from a nipple centre in neutral
+// metres, compensated for BOTH horizontal yaw (cosA/sinA) AND vertical pitch
+// (cosP/sinP) on the neutral surface plus anisotropic skin stretch (aniso) so
+// the areola and nipple stay circular even under max Gravity or large sizes.
 function nippleDist(x,y,z,cx,cy,f){
-  const ax=Math.abs(x),cosA=f?.cosA??1,sinA=f?.sinA??0,cz=f?.cz??z,aniso=f?.aniso??1
-  const dx=ax-cx,dz=z-cz
+  const ax=Math.abs(x),cosA=f?.cosA??1,sinA=f?.sinA??0,sinP=f?.sinP??0,cosP=Math.sqrt(Math.max(0,1-sinP*sinP))
+  const cz=f?.cz??z,aniso=f?.aniso??1
+  const dx=ax-cx,dy=y-cy,dz=z-cz
   const du=(dx*cosA-dz*sinA)*aniso
-  const dv=(y-cy)/aniso
-  const dn=dx*sinA+dz*cosA
-  return Math.hypot(du,dv,dn)
+  const dn0=dx*sinA+dz*cosA
+  const dv=(dy*cosP-dn0*sinP)/aniso
+  const dn=dy*sinP+dn0*cosP,rt=Math.hypot(du,dv)
+  const dnW=.35+.65*smooth(.025,.055,rt)
+  return Math.hypot(rt,dnW*dn)
 }
 
 // The part of the relief that belongs to the nipple itself. It stands along
@@ -112,6 +119,17 @@ export function anatomyHeight(x,y,z,nip,k){
 // drags only rebuild the patch when the areola outgrows it.
 const reach=f=>Math.ceil(Math.max(.035,.02*1.7*(f?.areola??1),.0058*1.5*(f?.nipple??1))*100+1)/100
 
+// Neutral radius around the nipple that is refined twice more. An 11 mm
+// nipple would otherwise be two or three faces wide, a spike instead of a
+// rounded tip. A crisp or creased areola rim needs the same, unless it is so
+// wide that the first passes already follow it. The margin covers half a
+// step of the centre.
+const detail=f=>{
+  const tip=.0058*1.45*(f?.nipple??1),rim=1.22*.017*(f?.areola??1)
+  const wide=(f?.areolaEdge>0||f?.areolaCrease>0)&&rim<.062?rim:0
+  return Math.ceil(Math.max(tip,wide)*200+.8)/200
+}
+
 // Base vertices that may move, with a margin so the fade reaches zero
 // before the coarse mesh resumes.
 function region(x,y,z,nip,rl,rr,mons){
@@ -132,7 +150,7 @@ const lists=new WeakMap()
 function breastList(anchor){
   if(!lists.has(anchor))lists.set(anchor,[...Array(anchor.length/3).keys()].filter(i=>{
     const x=Math.abs(anchor[3*i]),y=anchor[3*i+1],z=anchor[3*i+2]
-    return x>.025&&x<.155&&y>1.13&&y<1.35&&z>.045
+    return x>.012&&x<.175&&y>1.07&&y<1.38&&z>.042
   }))
   return lists.get(anchor)
 }
@@ -140,20 +158,30 @@ function placeNipples(anchor,rest,anatomy){
   const breastVerts=breastList(anchor)
   const rays=['left','right'].map(side=>{
     const f=anatomy?.[side]
-    const yaw=f?.globeYaw??(18*Math.PI/180),pitch=f?.globePitch??(5*Math.PI/180)
+    const yaw=f?.globeYaw??(30*Math.PI/180),pitch=f?.globePitch??(9*Math.PI/180)
     const cp=Math.cos(pitch)
     return [cp*Math.sin(yaw),Math.sin(pitch),cp*Math.cos(yaw)]
   })
+  // A weighted centre of the furthest skin along each breast's dynamic globe
+  // pole (aligned with the ribcage's ~34° outward breast normal), so the nipple
+  // lands naturally on the breast apex and glides smoothly across the 3D globe.
   const tip=(r,i,s)=>{
     const [rx,ry,rz]=rays[s]
     return Math.abs(r[3*i])*rx+r[3*i+1]*ry+r[3*i+2]*rz
   }
-  // A weighted centre of the furthest skin along each breast's dynamic globe
-  // pole, so the nipple glides smoothly across the 3D globe without jumping.
-  const far=[-Infinity,-Infinity],sum=[[0,0,0,0],[0,0,0,0]]
-  for(const i of breastVerts){const s=anchor[3*i]<0?1:0;far[s]=Math.max(far[s],tip(rest,i,s))}
+  const minZ=[Infinity,Infinity],maxZ=[-Infinity,-Infinity]
   for(const i of breastVerts){
-    const s=anchor[3*i]<0?1:0,w=Math.exp((tip(rest,i,s)-far[s])/.004),c=sum[s]
+    const s=anchor[3*i]<0?1:0,z=rest[3*i+2]
+    if(z<minZ[s])minZ[s]=z
+    if(z>maxZ[s])maxZ[s]=z
+  }
+  const cut=[0,1].map(s=>minZ[s]+.25*(maxZ[s]-minZ[s]))
+  const far=[-Infinity,-Infinity],sum=[[0,0,0,0],[0,0,0,0]]
+  for(const i of breastVerts){const s=anchor[3*i]<0?1:0;if(rest[3*i+2]>=cut[s])far[s]=Math.max(far[s],tip(rest,i,s))}
+  for(const i of breastVerts){
+    const s=anchor[3*i]<0?1:0
+    if(rest[3*i+2]<cut[s])continue
+    const w=Math.exp((tip(rest,i,s)-far[s])/.005),c=sum[s]
     c[0]+=w*Math.abs(anchor[3*i]);c[1]+=w*anchor[3*i+1];c[2]+=w*anchor[3*i+2];c[3]+=w
   }
   const nip=[.0725,1.242,.0725,1.242],nipZ=[.11,.11],best=[-1,-1]
@@ -174,30 +202,35 @@ function placeNipples(anchor,rest,anatomy){
   sternum??=[...Array(anchor.length/3).keys()].filter(i=>Math.abs(anchor[3*i])<.012&&anchor[3*i+1]>1.2&&anchor[3*i+1]<1.32&&anchor[3*i+2]>0)
   const ref=stretchAround(anchor,rest,sternum,sternum[sternum.length>>1]).iso
   const frames=best.map((b,s)=>{
-    if(b<0)return {iso:1,aniso:1,cosA:1,sinA:0,cz:nipZ[s]}
-    const {cosA,sinA}=tangentXZ(anchor,breastVerts,b,s)
-    const {iso,su,sv}=stretchAround(anchor,rest,breastVerts,b,cosA,sinA)
-    const aniso=Math.max(.72,Math.min(1.4,Math.sqrt(su/Math.max(.2,sv))))
-    return {iso:iso/ref,aniso,cosA,sinA,cz:anchor[3*b+2]}
+    if(b<0)return {iso:1,aniso:1,cosA:1,sinA:0,sinP:0,cz:nipZ[s]}
+    const {cosA,sinA,sinP}=tangentFrame(anchor,breastVerts,b,s)
+    const {iso,su,sv}=stretchAround(anchor,rest,breastVerts,b,cosA,sinA,sinP)
+    const aniso=Math.max(.45,Math.min(2.2,Math.sqrt(su/Math.max(.15,sv))))
+    return {iso:iso/ref,aniso,cosA,sinA,sinP,cz:anchor[3*b+2]}
   })
   // Position sliders are millimetres on the shaped breast. Move the neutral
-  // centre by the unstretched amount.
+  // centre by the unstretched amount and refit the 3D tangent frame so
+  // the nipple & areola stay circular and undistorted wherever they sit.
   for(const [s,side] of ['left','right'].entries()){
     const f=anatomy?.[side],k=Math.max(.5,frames[s].iso)
     if(best[s]<0||!f?.lift&&!f?.spread)continue
     nip[2*s]+=(f.spread??0)/k;nip[2*s+1]+=(f.lift??0)/k
     best[s]=nearest(s)
     if(best[s]>=0){
-      const {cosA,sinA}=tangentXZ(anchor,breastVerts,best[s],s)
-      frames[s].cosA=cosA;frames[s].sinA=sinA;frames[s].cz=anchor[3*best[s]+2]
+      const {cosA,sinA,sinP}=tangentFrame(anchor,breastVerts,best[s],s)
+      const {iso,su,sv}=stretchAround(anchor,rest,breastVerts,best[s],cosA,sinA,sinP)
+      frames[s].iso=iso/ref
+      frames[s].aniso=Math.max(.45,Math.min(2.2,Math.sqrt(su/Math.max(.15,sv))))
+      frames[s].cosA=cosA;frames[s].sinA=sinA;frames[s].sinP=sinP;frames[s].cz=anchor[3*best[s]+2]
     }
   }
   return {nip,best,frames}
 }
 let sternum
-// Fit the horizontal surface tangent (cosA, -sinA) in neutral XZ around vertex b
-// so tangent-plane distance tracks the curved breast instead of flat XY.
-function tangentXZ(anchor,list,b,side){
+// Fit an orthonormal 3D tangent frame (horizontal yaw cosA/sinA and vertical
+// pitch sinP) on the neutral surface around vertex b, so tangent-plane distance
+// tracks steep lower slopes under max Gravity without vertical oval smear.
+function tangentFrame(anchor,list,b,side){
   const bx=Math.abs(anchor[3*b]),by=anchor[3*b+1],bz=anchor[3*b+2]
   let xx=0,xz=0
   for(const i of list){
@@ -207,25 +240,49 @@ function tangentXZ(anchor,list,b,side){
     const r2=dx*dx+dz*dz
     if(r2>.0001&&r2<.0012){xx+=dx*dx;xz+=dx*dz}
   }
-  if(xx<1e-8)return {cosA:1,sinA:0}
-  // Surface slope dz/dx = xz/xx => unit horizontal tangent (1, slope)/len = (cosA, -sinA)
-  const slope=Math.max(-1.2,Math.min(1.2,xz/xx)),len=Math.hypot(1,slope)
-  return {cosA:1/len,sinA:-slope/len}
+  let cosA=1,sinA=0
+  if(xx>=1e-8){
+    const slope=Math.max(-1.2,Math.min(1.2,xz/xx)),len=Math.hypot(1,slope)
+    cosA=1/len;sinA=-slope/len
+  }
+  // Fit vertical pitch dn0/dy along the horizontal-rotated normal dn0.
+  let yy=0,yn=0
+  for(const i of list){
+    if((anchor[3*i]<0?1:0)!==side)continue
+    const dx=Math.abs(anchor[3*i])-bx,dy=anchor[3*i+1]-by,dz=anchor[3*i+2]-bz
+    const du=dx*cosA-dz*sinA,dn0=dx*sinA+dz*cosA
+    if(Math.abs(du)>.016)continue
+    const r2=dy*dy+dn0*dn0
+    if(r2>.0001&&r2<.0014){yy+=dy*dy;yn+=dy*dn0}
+  }
+  let sinP=0
+  if(yy>=1e-8){
+    const pSlope=Math.max(-1.2,Math.min(1.2,yn/yy)),pLen=Math.hypot(1,pSlope)
+    sinP=-pSlope/pLen
+  }
+  return {cosA,sinA,sinP}
 }
-function stretchAround(anchor,rest,list,b,cosA=1,sinA=0){
+function stretchAround(anchor,rest,list,b,cosA=1,sinA=0,sinP=0){
   let sum=0,count=0,uSum=0,uW=0,vSum=0,vW=0
-  const bx=Math.abs(anchor[3*b]),by=anchor[3*b+1],bz=anchor[3*b+2]
+  const sign=anchor[3*b]<0?-1:1,bx=anchor[3*b],by=anchor[3*b+1],bz=anchor[3*b+2]
+  const cosP=Math.sqrt(Math.max(0,1-sinP*sinP))
   const dist=(r,i)=>Math.hypot(r[3*i]-r[3*b],r[3*i+1]-r[3*b+1],r[3*i+2]-r[3*b+2])
   for(const i of list){
     const d=dist(anchor,i)
-    if(d>.012&&d<.035){
+    if(d>.008&&d<.030){
       const ratio=dist(rest,i)/d
-      sum+=ratio;count++
-      const du=(Math.abs(anchor[3*i])-bx)*cosA-(anchor[3*i+2]-bz)*sinA
-      const dv=anchor[3*i+1]-by,r2=du*du+dv*dv
-      if(r2>1e-7){
-        const wu=du*du/r2,wv=dv*dv/r2
-        uSum+=wu*ratio;uW+=wu;vSum+=wv*ratio;vW+=wv
+      const rw=Math.exp(-(((d-.016)/.011)**2))
+      sum+=rw*ratio;count+=rw
+      const dx=sign*(anchor[3*i]-bx),dy=anchor[3*i+1]-by,dz=anchor[3*i+2]-bz
+      const du=dx*cosA-dz*sinA,dn0=dx*sinA+dz*cosA
+      const dv=dy*cosP-dn0*sinP,dn=dy*sinP+dn0*cosP
+      const rt=Math.hypot(du,dv),dnW=.35+.65*smooth(.025,.055,rt)
+      const rNeu=Math.hypot(rt,dnW*dn)
+      const r2=du*du+dv*dv
+      if(r2>1e-7&&rNeu>1e-5){
+        const rTan=dist(rest,i)/rNeu
+        const wu=rw*(du*du/r2),wv=rw*(dv*dv/r2)
+        uSum+=wu*rTan;uW+=wu;vSum+=wv*rTan;vW+=wv
       }
     }
   }
@@ -241,7 +298,7 @@ function anatomyShape(m,frames){
     const f=m.anatomy?.[side]??{},fr=frames[j],s=Math.max(.5,fr.iso)
     // On the shaped breast the areola grows as stretch^0.3 and the nipple
     // only as stretch^0.15, while a fuller areola sits a little flatter.
-    shape[side]={stretch:s,aniso:fr.aniso,cosA:fr.cosA,sinA:fr.sinA,cz:fr.cz,
+    shape[side]={stretch:s,aniso:fr.aniso,cosA:fr.cosA,sinA:fr.sinA,sinP:fr.sinP??0,cz:fr.cz,
       areola:(f.areola??1)*s**-.7,nipple:(f.nipple??1)*s**-.85,
       puff:(f.puff??1)/(1+.15*Math.max(0,s-1)),cone:f.cone??0,
       areolaCrease:f.areolaCrease??0,areolaEdge:f.areolaEdge??0,nippleCrease:f.nippleCrease??0,
@@ -262,21 +319,36 @@ export function anatomyFrame(anchor,m){
 }
 
 export function createAnatomyMesh(body){
-  let bound
-  function bind(source,nip,key,rl,rr,mons){
-    const {anchor}=body,base=anchor.length/3,start=source?.count??base
-    const mask=new Uint8Array(start)
-    for(let i=0;i<base;i++)if(region(anchor[3*i],anchor[3*i+1],anchor[3*i+2],nip,rl,rr,mons))mask[i]=1
-    // New vertices of an earlier patch are selected when both parents are.
-    if(source)for(let i=base,j=0;i<start;i++,j+=2)mask[i]=mask[source.parents[j]]&mask[source.parents[j+1]]
-    const patch=layer(body,source,mask)
-    const {count,parents,triangles}=patch
+  let bound,wide
+  const {anchor}=body,base=anchor.length/3
+  // Neutral position of every refined vertex.
+  function neutral({count,parents}){
     const rest=new Float32Array(3*count)
     rest.set(anchor)
     for(let i=base,j=0;i<count;i++,j+=2){
       const a=3*parents[j],b=3*parents[j+1],k=3*i
       for(let c=0;c<3;c++)rest[k+c]=.5*(rest[a+c]+rest[b+c])
     }
+    return rest
+  }
+  // The wide region changes less often than the small one inside it.
+  function spread(source,nip,key,rl,rr,mons){
+    const start=source?.count??base,mask=new Uint8Array(start)
+    for(let i=0;i<base;i++)if(region(anchor[3*i],anchor[3*i+1],anchor[3*i+2],nip,rl,rr,mons))mask[i]=1
+    // New vertices of an earlier patch are selected when both parents are.
+    if(source)for(let i=base,j=0;i<start;i++,j+=2)mask[i]=mask[source.parents[j]]&mask[source.parents[j+1]]
+    const patch=layer(body,source,mask)
+    return {source,key,patch,mask,rest:neutral(patch)}
+  }
+  function bind(source,nip,key,wideKey,rl,rr,mons,tl,tr){
+    if(!wide||wide.source!==source||wide.key!==wideKey)wide=spread(source,nip,wideKey,rl,rr,mons)
+    const start=source?.count??base,{mask}=wide,near=new Uint8Array(wide.patch.count)
+    for(let i=0;i<near.length;i++){
+      const x=wide.rest[3*i],s=x<0,r=s?tr:tl
+      if(wide.rest[3*i+2]>.03&&(Math.abs(x)-(s?nip.z:nip.x))**2+(wide.rest[3*i+1]-(s?nip.w:nip.y))**2<r*r)near[i]=1
+    }
+    const patch=layer(body,wide.patch,near)
+    const {count,triangles}=patch,rest=neutral(patch)
     const moving=[]
     for(let i=0;i<count;i++)if(i<start?mask[i]:true)moving.push(i)
     const isMoving=new Uint8Array(count)
@@ -294,11 +366,11 @@ export function createAnatomyMesh(body){
   }
   function update(frame,source,nip,shape){
     const rl=reach(shape?.left),rr=reach(shape?.right)
-    const mons=!!(shape?.left?.mons||shape?.right?.mons)
-    const key=[...[nip.x,nip.y,nip.z,nip.w].map(v=>Math.round(v*100)),rl,rr,mons].join()
-    // ponytail: rebind when the nipple centre moves to another vertex;
-    // cache per-region masks if bust drags stutter.
-    if(!bound||bound.source!==source||bound.key!==key)bound=bind(source,nip,key,rl,rr,mons)
+    const mons=!!(shape?.left?.mons||shape?.right?.mons),tl=detail(shape?.left),tr=detail(shape?.right)
+    // The wide region follows the nipple in 1 cm steps, the small one in 5 mm.
+    const steps=n=>[nip.x,nip.y,nip.z,nip.w].map(v=>Math.round(v*n)),wideKey=[...steps(100),rl,rr,mons].join()
+    const key=[wideKey,...steps(200),tl,tr].join()
+    if(!bound||bound.source!==source||bound.key!==key)bound=bind(source,nip,key,wideKey,rl,rr,mons,tl,tr)
     const {patch,rest,moving,fan,offsets,scratch,flat,start,base}=bound
     const {positions:p,normals:n,parents,count}=patch
     if(source){p.set(source.positions.subarray(0,3*start));n.set(source.normals.subarray(0,3*start))}
@@ -336,7 +408,7 @@ export function createAnatomyMesh(body){
     }
     return patch
   }
-  return {update,dispose(){bound=null}}
+  return {update,dispose(){bound=wide=null}}
 }
 
 // Keep close-fitting garments over the raised nipples. Every garment vertex
@@ -364,8 +436,9 @@ export function clearNipples(positions,body,frame,skin,{gap=.0012,slack=0}={}){
     if(b<0)continue
     const tip=.0058*f.nipple,H=Math.max(0,nippleRelief(0,f))
     const end=Math.max(tip+.0075,1.1*.0165*f.areola)+.006,refined=reach(f)
-    const relief=r=>Math.max(nippleRelief(r,f),H*(1-smooth(.5*tip,end,r)))+slack*(1-smooth(refined,refined+.012,r))
-    const edge=slack?Math.max(end,refined+.012):end,limit=(1.6*edge*f.stretch+.02)**2
+    // The refined skin ends one body edge beyond its region.
+    const relief=r=>Math.max(nippleRelief(r,f),H*(1-smooth(.5*tip,end,r)))+slack*(1-smooth(refined+.008,refined+.020,r))
+    const edge=slack?Math.max(end,refined+.020):end,limit=(1.6*edge*f.stretch+.02)**2
     // A tilted or leaning nipple puts its tip beside the centre. Clear both.
     const stem=Math.max(0,nippleRelief(0,f)-nippleRelief(0,{...f,height:0})),a=axes[s]
     const nb=[n[b],n[b+1],n[b+2]],len=Math.hypot(...nb)||1

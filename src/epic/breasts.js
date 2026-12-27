@@ -1,4 +1,5 @@
 import {settleBreasts} from './breast-physics.js'
+import {formAmount,formGrid,formSliders,mix,shapeForm} from './breast-form.js'
 import {clamp,contact,smooth,topology} from '../math/mesh.js'
 
 export const breastControls=[
@@ -160,7 +161,7 @@ function patches(data){
       const wall=smooth(0,.043,x)*smooth(.052,.118,z)
       if(wall&&y>-.13)points.push({i,dx,dz,y,wall,foldDistance:Math.hypot(dx,y+.06)})
     }
-    return {side:sign>0?'left':'right',center,sign,points,growth,fold}
+    return {side:sign>0?'left':'right',center,sign,points,growth,fold,grid:formGrid(data,center,sign)}
   })
   // Bilateral sternum bridge patch (centered on x=0): lets both breasts share
   // a continuous, organic sternum valley & gravity drape (calibrated to TWB
@@ -321,23 +322,6 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
   const pushLift=.026*droopNeg*volHang+.007*wSculpt*volHang
   const bellyDrop=Math.max(-.010,.010*posVol+.005*Math.max(0,lFull)+.006*Math.max(0,uDepth)+.008*wTear-.008*wPerky-.004*wGlobe)
   const latCenter=sShift-.35*extraIn
-  // True 3D parametric sphere target for Roundness > 0 (Touched By Dibella /
-  // perched-globe geometry): radius R scales coherently in X, Y, and Z so a
-  // 100% round breast forms an actual 3D sphere (full circular top & bottom
-  // arcs) instead of a flat-top/flat-bottom Z-extruded cylinder.
-  const sphR=clamp((.064+.027*Math.max(0,vol)+.00055*projection)*(1+.004*width),.048,.128)
-  const sphThetaMax=1.72 // ~99° perched globe: full circular top/bottom without a pinched stem
-  const sphCosMax=Math.cos(sphThetaMax)
-  const sphDroopY=-.034*droopPos*smooth(-.2,1.6,vol)
-  const sphDroopZ=-.006*droopPos*smooth(-.2,1.6,vol)
-  // Compute chest-wall anchor reference for this cup (from neutral growth center)
-  let cxSum=0,cySum=0,czSum=0,cCnt=0
-  for(const {i,s:lat,y} of growth){
-    if(Math.abs(lat)<.025&&Math.abs(y)<.025){cxSum+=sign*p[i];cySum+=p[i+1];czSum+=p[i+2];cCnt++}
-  }
-  const cupCx=cCnt?cxSum/cCnt:.110
-  const cupCy=cCnt?cySum/cCnt:1.245
-  const cupCz=cCnt?czSum/cCnt:.140
   for(const {i,s:lat,y,wall,zwall} of growth){
     // Apply true Z-axis roll around each breast's center (latCenter, peak):
     // rotating evaluation coords by -tiltAngle spins the entire breast shape
@@ -509,32 +493,6 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
       // the top of the cleavage forms a lush curved arc rather than a triangle.
       const clUpperLift=clPos>0?.006*clPos*dome*smooth(.35,-.55,u)*smooth(-.20,.55,qSigned):0
       p[i+1]+=liftY+yGrow+.005*cl*clMask*soft+clUpperLift
-      // True 3D parametric sphere projection for positive Roundness:
-      // Maps vertices inside r < 1 directly toward an actual 3D sphere of
-      // radius sphR (perched at θ_max = 108°), so top, bottom, and sides all
-      // curve in true circular arcs (eliminating flat-top/flat-bottom loaves).
-      if(rndPos>0){
-        const th=sphThetaMax*r
-        const sinT_s=Math.sin(th),cosT_s=Math.cos(th)
-        const dirU=r>1e-4?u/r:0,dirQ=r>1e-4?qSigned/r:0
-        // Smoothly pull sphere center slightly outward at large sphR so left
-        // & right globes remain full circles without flattening at x=0.
-        const sphCx=cupCx+sShift+Math.max(0,sphR-.076)*.38
-        const sphCy=cupCy-.012*(1-smooth(.4,1.5,posVol))+peak+.35*yShift+sphDroopY
-        const sphCzWall=cupCz-.036+sphDroopZ
-        const targetX=Math.max(.008,sphCx+sphR*sinT_s*dirU)
-        const targetY=sphCy+sphR*sinT_s*dirQ
-        const targetZ=sphCzWall+sphR*(cosT_s-sphCosMax)
-        // Full-globe C2 blend: smooth spherical curve across dome & equator,
-        // easing cleanly into the chest wall without a pinched neck or rib crossing.
-        const sphBlend=smooth(.50,1.0,rndPos)
-        const sphW=sphBlend*smooth(1,.45,r2)*wall
-        const curX=sign*p[i]+dx
-        const dSphX=targetX-curX
-        dx+=dSphX*sphW
-        p[i+1]+=(targetY-p[i+1])*sphW
-        p[i+2]+=(targetZ-p[i+2])*sphW
-      }
     }
     // Zone 1 — Inframammary Crease Groove right along the curved lower rim
     // (r ≈ 0.78..1.14, q < 0): tucks cleanly into the ribcage ligament line
@@ -687,10 +645,33 @@ export function shapeBreasts(data,rest,input,bindings){
   const physics=settings.physics&&settings.physics.enabled!==false
   const p=rest.positions.slice()
   const pair=patches(data)
-  for(const {side,sign,growth,fold} of pair){
+  for(const patch of pair){
+    const {side,sign,growth,fold}=patch
     if(!settings[side])continue
     const s=settings[side]
     shapeCup(p,growth,sign,s,physics,settings.splitTilt===true)
+    const {amount}=formAmount(s)
+    if(amount){
+      // These sliders set the form. Every other slider keeps its own
+      // movement, carried over from the same skin without that slider. On the
+      // finished form that movement is the same under every profile.
+      const only=ids=>Object.fromEntries(ids.map(id=>[id,s[id]])),cup=(edit,split=false)=>{
+        const q=rest.positions.slice();shapeCup(q,growth,sign,edit,physics,split);return q
+      }
+      const plain=cup(only(formSliders)),bent=s.shapeProfile||s.topSlope||s.cleavage
+      const base=bent?cup(only(['size','roundness'])):plain
+      const moved=bent?cup({...s,shapeProfile:0,topSlope:0,cleavage:0},settings.splitTilt===true):p
+      const shift=c=>bent?mix(p[c]-plain[c],moved[c]-base[c],amount):p[c]-plain[c]
+      const formed=plain.slice()
+      const held=shapeForm(data,patch,rest.positions,formed,s)
+      for(let k=0;k<growth.length;k++){
+        const i=growth[k].i,free=1-held[k]
+        const x=sign*formed[i],dx=free*sign*shift(i)
+        // Movement toward the midline stops at the other side.
+        p[i]=sign*(dx<0?x-contact(-dx,Math.max(0,x-.0016)):x+dx)
+        p[i+1]=formed[i+1]+free*shift(i+1);p[i+2]=formed[i+2]+free*shift(i+2)
+      }
+    }
     const sharpSuppress=1-.65*clamp(-(s.foldSoftness||0)/100,0,1)*clamp((s.underDepth||0)/100,0,1)
     const relaxDrive=Math.max(s.size||0,s.gravity||0,(s.roundness||0)*.9,(s.lower||0)*.7,(s.tilt||0)*.6,(s.foldSoftness||0)*1.3,Math.max(0,-(s.underDepth||0))*.9)*sharpSuppress
     if(relaxDrive>0){

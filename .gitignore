@@ -214,3 +214,6 @@ leg-widths.json
 *.uasset
 *.fmr
 *.fmo
+
+# Private local reference meshes and textures
+/reference/

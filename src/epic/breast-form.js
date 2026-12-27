@@ -128,7 +128,7 @@ export function shapeForm(data,patch,p,out,settings){
   // Weight lowers the whole breast on a fixed attachment: the upper slope draws
   // out long and the lower side hangs over the fold.
   const load=clamp((settings.gravity||0)/100,-1,1)*(.35+.65*heavy),sag=Math.max(0,load),rise=Math.max(0,-load)
-  const {growth,grid,sign,center}=patch,read=sampler(data,grid,p,sign),v3=()=>[0,0,0]
+  const {growth,sign,center}=patch,grid=patch.grid??=formGrid(data,patch.center,patch.sign),read=sampler(data,grid,p,sign),v3=()=>[0,0,0]
   const pole=v3(),chest=v3(),V=Math.max(0,vol)
   const midAt=y=>{const g=clamp((y-Y0)/STEP,0,NY-1.001),j=g|0;return grid.mid[j]+(g-j)*(grid.mid[j+1]-grid.mid[j])}
   read(POLE_S,POLE_Y,pole)

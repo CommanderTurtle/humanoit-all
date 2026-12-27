@@ -1,9 +1,12 @@
+import {flattenChest} from './chest-wall.js'
+import {ageBody} from '../character/age.js'
 import {settleBreasts} from './breast-physics.js'
-import {formAmount,formGrid,formSliders,mix,keepSide,pressMidline,restOnBody,shapeForm} from './breast-form.js'
+import {formAmount,formSliders,mix,keepSide,pressMidline,restOnBody,shapeForm} from './breast-form.js'
 import {clamp,contact,smooth,topology} from '../math/mesh.js'
 
 export const breastControls=[
   ['size','Size',-30,300,'%','Grow around the existing centers. Spacing stays fixed.'],
+  ['flatten','Flat chest',0,100,'%','Reduce volume and motion toward the rib cage. An already flatter shape stays unchanged.'],
   ['projection','Projection',-12,20,'mm','Move the front surface forward or back.'],
   ['width','Width',-25,25,'%','Widen or narrow the base around each center.'],
   ['shapeProfile','Shape profile',0,400,'%','Cycle smoothly through 5 distinct breast profiles: 0% Natural Pear, 100% Full Globe, 200% Heavy Pendulous, 300% Athletic Compact, 400% Sculpted Push-Up.'],
@@ -47,10 +50,10 @@ export const breastControls=[
 
 // These Params edits stay independent of the optional Sculpt stack.
 export function activeDetail(s){
-  if(s.custom!==false)return s.detail
-  const {breasts,glutes,muscleDefinition,proportions,proportionVersion,localContours}=s.detail||{}
-  return {...(breasts&&{breasts}),...(glutes&&{glutes}),
+  const {age,breasts,glutes,muscleDefinition,proportions,proportionVersion,localContours}=s.detail||{}
+  const detail=s.custom!==false?s.detail:{...(breasts&&{breasts}),...(glutes&&{glutes}),
     ...(proportions&&{proportions}),...(proportionVersion&&{proportionVersion}),...(localContours&&{localContours}),...(muscleDefinition&&{muscleDefinition})}
+  return age?ageBody(detail,age):detail
 }
 
 export const physicsControls=[
@@ -161,7 +164,7 @@ function patches(data){
       const wall=smooth(0,.043,x)*smooth(.052,.118,z)
       if(wall&&y>-.13)points.push({i,dx,dz,y,wall,foldDistance:Math.hypot(dx,y+.06)})
     }
-    return {side:sign>0?'left':'right',center,sign,points,growth,fold,grid:formGrid(data,center,sign)}
+    return {side:sign>0?'left':'right',center,sign,points,growth,fold}
   })
   // Bilateral sternum bridge patch (centered on x=0): lets both breasts share
   // a continuous, organic sternum valley & gravity drape (calibrated to TWB
@@ -651,10 +654,18 @@ export function shapeBreasts(data,rest,input,bindings){
   const physics=settings.physics&&settings.physics.enabled!==false
   const p=rest.positions.slice()
   const pair=patches(data),forms=[]
+  // On the way to a flat chest the breast gets smaller and lighter as well.
+  // Blending a hanging shape straight into the ribs would fold it halfway.
+  const toned=s=>{
+    if(!s.flatten)return s
+    const left=1-s.flatten*.01*formAmount(s).amount,result={...s}
+    for(const id of ['size','roundness','gravity','cleavage'])if(s[id]>0)result[id]=s[id]*left
+    return result
+  }
   for(const patch of pair){
     const {side,sign,growth,fold}=patch
     if(!settings[side])continue
-    const s=settings[side]
+    const s=toned(settings[side])
     shapeCup(p,growth,sign,s,physics,settings.splitTilt===true)
     const {amount}=formAmount(s)
     if(amount){
@@ -687,7 +698,7 @@ export function shapeBreasts(data,rest,input,bindings){
     }
   }
   if(settings.left&&settings.right){
-    shapeSternumBridge(p,pair.sternum,settings.left,settings.right,forms.length===2?Math.min(forms[0].amount,forms[1].amount):0)
+    shapeSternumBridge(p,pair.sternum,toned(settings.left),toned(settings.right),forms.length===2?Math.min(forms[0].amount,forms[1].amount):0)
     const stDrive=Math.min(
       Math.max(settings.left.size||0,settings.left.roundness||0,settings.left.gravity||0,settings.left.cleavage||0,(settings.left.shapeProfile||0)*.5),
       Math.max(settings.right.size||0,settings.right.roundness||0,settings.right.gravity||0,settings.right.cleavage||0,(settings.right.shapeProfile||0)*.5)
@@ -703,6 +714,21 @@ export function shapeBreasts(data,rest,input,bindings){
     const band=pressMidline(p,patch,form,amount)
     if(band?.length){relaxSternum(p,data,band,1.3,14);keepSide(p,band,patch.sign)}
   }
+  // Flat chest works on the finished shape. Only attenuate motion by the blend
+  // that was actually applied. settings is a validated copy, leaving the
+  // requested slider intact.
+  const flats=pair.map(region=>{
+    const flat=settings[region.side]?.flatten
+    if(!flat)return 0
+    data.topology??=topology(data.anchor.length/3,data.triangles)
+    const blend=settings[region.side].flatten=flattenChest(data,region,rest.positions,p,flat,bindings)
+    // A large form also reaches below the patch that flattenChest covers.
+    if(blend&&forms.some(f=>f.patch===region))for(const {i,y} of region.growth)if(y<=-.11||y>=.132)for(let c=i;c<i+3;c++)p[c]+=.01*blend*(rest.positions[c]-p[c])
+    return blend
+  })
+  // The midline belongs to both sides, so it follows the less flattened one.
+  const middle=Math.min(...flats)
+  if(middle)for(const {i,ax} of pair.sternum)if(!ax)for(let c=i;c<i+3;c++)p[c]+=.01*middle*(rest.positions[c]-p[c])
   const breastCages=physics?settleBreasts(p,pair,settings,rest.positions,bindings):null
   return {...rest,positions:p,breastCages}
 }

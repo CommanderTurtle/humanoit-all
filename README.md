@@ -10,6 +10,8 @@
 [![Node.js 22.12 or newer](https://img.shields.io/badge/Node.js-22.12%2B-5B21B6?style=flat-square)](#run-locally)
 [![GLB and OBJ export](https://img.shields.io/badge/export-GLB_%C2%B7_OBJ-A78BFA?style=flat-square)](#run-locally)
 
+[Deutsch](docs/de.md) · [简体中文](docs/zh-CN.md) · [Türkçe](docs/tr.md) · [Bahasa Indonesia](docs/id.md) · [Editor guide](docs/editor.md) · [Contribute](CONTRIBUTING.md)
+
 </div>
 
 ## What makes `humanoit-intosica` different from upstream Humanoit

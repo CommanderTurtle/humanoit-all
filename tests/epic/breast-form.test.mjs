@@ -84,18 +84,19 @@ test('A hanging breast rests on the body below it',()=>{
     assert.equal(contacts(shaped(key,{size,roundness:100,gravity:100})).filter(q=>q.some(chest)).length,0,key+' '+size)
 })
 test('Wide upper slopes meet at the midline above the contact when gathered',()=>{
-  // Width of the opening between the sides, halfway down the groove.
+  // Width of the opening between the sides, halfway from the front of the
+  // breast to the breastbone of the unedited body.
+  const plain=calculate(b,project('asian')).restPositions,middle=b.contours[2].vertex.map(v=>3*v).find(i=>a[i]>0)
+  const breastbone=y=>{let best=1,z=0;for(let i=0;i<a.length;i+=3)if(Math.abs(a[i])<.001&&a[i+2]>.05&&Math.abs(plain[i+1]-y)<best){best=Math.abs(plain[i+1]-y);z=plain[i+2]}return z}
   const opening=(p,dy)=>{
-    const center=b.contours[2].vertex.map(v=>3*v).find(i=>a[i]>0),y=p[center+1]+dy,cut=[]
+    const center=b.contours[2].vertex.map(v=>3*v).find(i=>a[i]>0),y=p[center+1]+dy,cut=[],floor=breastbone(plain[middle+1]+dy)
     for(let k=0;k<t.length;k+=3){
       const hit=[]
       for(let e=0;e<3;e++){const i=3*t[k+e],j=3*t[k+(e+1)%3];if(Math.abs(a[i])>.17||a[i+2]<.06||(p[i+1]<y)===(p[j+1]<y))continue
         const w=(y-p[i+1])/(p[j+1]-p[i+1]);hit.push([p[i]+w*(p[j]-p[i]),p[i+2]+w*(p[j+2]-p[i+2])])}
       if(hit.length===2)cut.push(hit)
     }
-    const points=cut.flat(),top=Math.max(...points.map(q=>q[1])),floor=points.reduce((m,q)=>Math.abs(q[0])<Math.abs(m[0])?q:m)[1],level=(top+floor)/2
-    // The sides have already merged this far forward.
-    if(top-floor<.015)return 0
+    const top=Math.max(...cut.flat().map(q=>q[1])),level=(top+floor)/2
     return 2*Math.min(...cut.filter(([m,n])=>(m[1]<level)!==(n[1]<level)).map(([m,n])=>Math.abs(m[0]+(level-m[1])/(n[1]-m[1])*(n[0]-m[0]))))
   }
   for(const edit of [{size:150},{size:200,gravity:100},{size:150,roundness:100}])for(const dy of [.030,.045]){

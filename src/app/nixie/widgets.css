@@ -50,6 +50,12 @@
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
+/* The unicorn sits between the name and the version. */
+.pg-brand-name .brand-icon {
+  margin-left: 7px;
+  letter-spacing: 0;
+  vertical-align: middle;
+}
 .pg-brand-name {
   font-family: var(--pg-logo-font);
   font-size: 13px;

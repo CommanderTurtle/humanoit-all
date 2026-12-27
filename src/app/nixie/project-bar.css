@@ -55,7 +55,9 @@ dialog.pg-project-list{
 }
 @media(max-width:895px){
   .pg-project-topbar{gap:7px;padding-inline:7px}
-  .pg-project-topbar .brand strong{display:none}
+  .pg-project-topbar .brand strong{font-size:0;letter-spacing:0}
+  .pg-project-topbar .pg-brand-version{display:none}
+  .pg-project-topbar .pg-brand-name .brand-icon{margin-left:0}
 }
 @media(max-width:720px){
   .pg-app-actions .pg-open-wizard{width:26px;padding:0}

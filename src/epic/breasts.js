@@ -6,7 +6,7 @@ export const breastControls=[
   ['projection','Projection',-12,20,'mm','Move the front surface forward or back.'],
   ['width','Width',-25,25,'%','Widen or narrow the base around each center.'],
   ['shapeProfile','Shape profile',0,400,'%','Cycle smoothly through 5 distinct breast profiles: 0% Natural Pear, 100% Full Globe, 200% Heavy Pendulous, 300% Athletic Compact, 400% Sculpted Push-Up.'],
-  ['roundness','Roundness',-100,100,'%','Change the transition from a tapered profile to a rounded one.'],
+  ['roundness','Roundness',-100,100,'%','Shape the profile from a tapered cone/teardrop (negative) to a full 3D spherical globe (positive).'],
   ['upper','Upper fullness',-100,100,'%','Shape the upper curve toward the collarbone.'],
   ['topSlope','Upper slope',-100,100,'%','Angle the upper slope from a concave ski-slope (negative) to a full high slope (positive).'],
   ['upperWidth','Upper slope width',-100,100,'%','Narrow the upper mammary slopes into a sleek teardrop (negative) or broaden them across the upper chest (positive).'],
@@ -14,6 +14,9 @@ export const breastControls=[
   ['upperWidthOut','Upper outer width',-100,100,'%','Narrow or broaden the upper outer slope toward the shoulder and armpit only.'],
   ['lower','Lower fullness',-100,100,'%','Adjust fullness above the lower fold.'],
   ['underDepth','Under-breast depth',-100,100,'%','Deepen or soften the lower-pole overhang and inframammary crease.'],
+  ['foldSoftness','Under-breast fold',-100,100,'%','Soften and close the under-breast crease/gap smoothly into the upper abdomen (positive), or sharpen the inframammary crease (negative).'],
+  ['underCurve','Under-breast curve',-100,100,'%','Shape the 3D arc of the inframammary crease from a wide, low base (negative) to a tight, high-wrapping U-curve (positive).'],
+  ['bottomWidth','Bottom width',-100,100,'%','Widen the lower breast contour into a fuller bag-like bottom (positive) or narrow the lower pole (negative).'],
   ['tilt','Breast tilt',-100,100,'%','Spin each breast around its forward Z axis: positive rolls the upper slope inward and lower pole outward; negative rolls the upper slope outward and lower pole inward.'],
   ['splay','Lower splay',-100,100,'%','Fan the lower-outer poles outward (positive) or tuck them closer together (negative) independently of tilt.'],
   ['rotation','Breast rotation',-100,100,'%','Rotate the breast globe and nipple outward toward the sides (positive) or inward toward the midline (negative).'],
@@ -139,14 +142,18 @@ function patches(data){
       // Store oblique lateral coordinate and medial wall for unified growth.
       const s=.87*dx-.49*dz
       // Fade out before the deltoid/armpit in the upper-outer quadrant while
-      // letting the lower-outer breast contour round out naturally.
-      const ax=smooth(.005,.085,y)
-      const zwall=smooth(.052,.115,z)*smooth(.19-.025*ax,.148-.038*ax,x)
-      const gwall=smooth(0,.032,x)*zwall
+      // keeping the full upper-outer breast contour unclipped (never slicing
+      // a boxy corner inside the breast's outer perimeter).
+      const ax=smooth(.015,.10,y)
+      const zwall=smooth(.052,.115,z)*smooth(.195-.012*ax,.168-.018*ax,x)
+      // Wider medial taper (44mm) avoids a steep vertical cliff wall at the
+      // sternum; bilateral edits add a continuous sternum bridge across x=0.
+      const gwall=smooth(0,.044,x)*zwall
       if(gwall&&s>-.12&&s<.15)growth.push({i,s,y,wall:gwall,zwall})
-      // Narrow band strictly above the fold so smoothing never blurs the
-      // inframammary crease into a webbed ramp onto the ribs.
-      const band=smooth(0,.05,x)*smooth(-.074,-.058,y)*smooth(-.038,-.052,y)*smooth(1.2,.85,Math.abs(u))
+      // Cover both the neutral inframammary fold (which must iron out cleanly
+      // when volume/gravity moves the lower pole downward, preventing a double
+      // crease) and the extended lower-rim transition down to y = -0.135.
+      const band=smooth(0,.045,x)*smooth(-.135,-.105,y)*smooth(-.022,-.042,y)*smooth(1.30,.85,Math.abs(u))*zwall
       if(band)fold.push(i/3,band)
       // The physics footprint is scaled per size in footprint(); keep
       // enough skin below the fold for the largest one.
@@ -155,6 +162,23 @@ function patches(data){
     }
     return {side:sign>0?'left':'right',center,sign,points,growth,fold}
   })
+  // Bilateral sternum bridge patch (centered on x=0): lets both breasts share
+  // a continuous, organic sternum valley & gravity drape (calibrated to TWB
+  // DoubleMelon / BreastFantasy / BreastGravity2) instead of pinning x=0 to 0.
+  const cy=(a[result[0].center+1]+a[result[1].center+1])/2
+  const sternum=[],sternumRelax=[]
+  for(let i=0;i<a.length;i+=3){
+    const x=a[i],ax=Math.abs(x),y=a[i+1]-cy,z=a[i+2]
+    if(ax>.062||y<-.135||y>.125||z<.065)continue
+    const zw=smooth(.065,.115,z)
+    if(!zw)continue
+    const bx=smooth(.062,.0,ax)*zw
+    if(bx)sternum.push({i,x,ax,y,zw})
+    const rx=smooth(.058,.008,ax)*smooth(-.125,-.085,y)*smooth(.115,.075,y)*zw
+    if(rx)sternumRelax.push(i/3,rx)
+  }
+  result.sternum=sternum
+  result.sternumRelax=sternumRelax
   cache.set(data,result)
   return result
 }
@@ -183,7 +207,7 @@ export function footprint(patch,size=0){
 // lift, spacing, gravity, direction, cleavage) acts on the same smooth
 // footprint so sliders never collide with a hard cutoff or form a cone/shelf.
 function shapeCup(p,growth,sign,s,physics,splitTilt){
-  const {size=0,projection=0,width=0,shapeProfile=0,roundness=0,upper=0,topSlope=0,upperWidth=0,upperWidthIn=0,upperWidthOut=0,lower=0,underDepth=0,tilt=0,splay=0,rotation=0,innerSlope=0,sideShape=0,lift=0,spacing=0,direction=0,cleavage=0,nippleLift=0,nippleSpread=0}=s
+  const {size=0,projection=0,width=0,shapeProfile=0,roundness=0,upper=0,topSlope=0,upperWidth=0,upperWidthIn=0,upperWidthOut=0,lower=0,underDepth=0,foldSoftness=0,underCurve=0,bottomWidth=0,tilt=0,splay=0,rotation=0,innerSlope=0,sideShape=0,lift=0,spacing=0,direction=0,cleavage=0,nippleLift=0,nippleSpread=0}=s
   // Always apply anatomical sculpted gravity (even when soft-body physics is
   // enabled); physics adds dynamic motion on top rather than zeroing Gravity.
   const gravity=s.gravity||0
@@ -191,7 +215,9 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
   const vol=big<=1?big:1+.65*(big-1)
   const posVol=Math.max(0,vol)
   const g=gravity/100,uFull=upper/100,lFull=lower/100,rnd=roundness/100,cl=cleavage/100
+  const rndPos=Math.max(0,rnd),rndNeg=Math.max(0,-rnd)
   const tSlope=topSlope/100,iSlope=innerSlope/100,uDepth=underDepth/100,sShape=sideShape/100
+  const fSoft=foldSoftness/100,uCurve=underCurve/100,bWidth=bottomWidth/100
   const uWidthIn=clamp((upperWidth+upperWidthIn)/100,-1,1)
   const uWidthOut=clamp((upperWidth+upperWidthOut)/100,-1,1)
   const rot=rotation/100
@@ -223,27 +249,32 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
   const sShift=.0005*spacing
   // 3D volumetric scaling: shift top/low coherently with Lift so Lift works
   // cleanly at Size=0% AND Lift=-15mm never crushes the lower pole into the fold.
-  // Realism: as size or droop grows, the upper slope behind the nipple flattens
-  // gracefully while the base footprint becomes broader and more circular.
-  const top=clamp(.104+.008*posVol+.016*tSlope-.006*droop+.55*Math.max(0,yShift)+.020*wGlobe+.006*wTear-.014*wPerky+.005*wSculpt,.080,.136)
-  const low=clamp(.064+.006*Math.min(1.5,posVol)+.012*droopPos-.007*droopNeg+.006*Math.max(0,lFull)+.85*Math.max(0,-yShift)+.012*wTear+.008*wGlobe-.012*wPerky-.004*wSculpt,.054,.098)
+  // Keep low anchored to the anatomical inframammary footprint (<= 80mm below
+  // center) so extreme Size + Gravity + Under-breast settings never grab flat
+  // ribcage skin below the breast into a second dangling shelf (double crease).
+  const top=clamp(.104+.010*posVol+.016*tSlope-.006*droop-.020*rndPos*(1-.35*smooth(.8,2.3,posVol))+.55*Math.max(0,yShift)+.020*wGlobe+.006*wTear-.014*wPerky+.005*wSculpt,.076,.136)
+  const low=clamp(.064+.004*Math.min(1.5,posVol)+.005*droopPos-.005*droopNeg+.006*rndPos+.008*Math.max(0,fSoft)-.004*Math.max(0,-fSoft)-.006*uCurve+.004*Math.max(0,lFull)+.55*Math.max(0,-yShift)+.006*wTear+.004*wGlobe-.008*wPerky-.004*wSculpt,.052,.080)
   // Saturated crown peak: nipple/areola settles smoothly to a realistic limit
   // and remains cleanly anchored rather than sliding off the bottom of the cup.
-  const peak=clamp(-.008*posVol-.010*droop+.55*yShift+.012*wGlobe-.008*wTear+.010*wPerky+.014*wSculpt,-.024,.028)
+  const peak=clamp(-.008*posVol-.010*droop+.004*rndPos+.55*yShift+.012*wGlobe-.008*wTear+.010*wPerky+.014*wSculpt,-.024,.028)
   const wScale=1+.009*width
   // Circular base broadening with volume, Full Globe, and Heavy Pendulous;
-  // narrower sculpted base on Sculpted Push-Up.
+  // narrower sculpted base on Sculpted Push-Up. Cap medial wIn smoothly inside
+  // the half-chest span so the inner hemisphere curves roundly on its own
+  // circular perimeter rather than slamming flat against the sternum midline.
   const circBase=.08*smooth(.35,1.6,posVol)
-  const wIn=Math.max(.050,.074*(1+.20*posVol+circBase+.14*iSlope-.05*Math.max(0,splayEff)-.08*rot+.09*wGlobe+.08*wTear+.05*wPerky-.12*wSculpt)*wScale)
-  const wOut=Math.max(.060,.098*(1+.28*posVol+circBase+.18*sShape+.10*splayEff+.10*rot+.18*wGlobe+.16*wTear+.08*wPerky-.14*wSculpt)*wScale)
+  const wInRaw=.074*(1+.16*Math.min(1.6,posVol)+circBase+.06*rndPos+.14*iSlope-.05*Math.max(0,splayEff)-.08*rot+.07*wGlobe+.05*wTear+.04*wPerky-.03*wSculpt)*wScale
+  const wIn=Math.max(.050,contact(wInRaw,.088+.008*Math.max(0,cl)))
+  const wOut=Math.max(.060,.098*(1+.24*Math.min(1.8,posVol)+circBase+.02*rndPos+.18*sShape+.10*splayEff+.10*rot+.14*wGlobe+.12*wTear+.06*wPerky-.03*wSculpt)*wScale)
   // Balanced 3D pear volume scaling with strong profile expression.
   const baseAmp=.0315*vol+.001*projection
   const amp=baseAmp<-.012?-.012+.007*Math.tanh((baseAmp+.012)/.007):baseAmp
-  // Asymmetric lateral expansion: breasts round naturally outward along the
-  // curved ribcage while filling a soft curved medial cleavage (never a flat wall).
-  const spreadOut=.039*vol+.012*(width/25)+.016*wGlobe+.014*wTear+.008*wPerky-.014*wSculpt
-  const spreadIn=.024*vol+.010*(width/25)+.007*wGlobe+.007*wTear-.008*wSculpt
-  const upExpand=.006*posVol+.008*tSlope-.006*droop+.012*wGlobe-.006*wPerky+.012*wSculpt
+  // Smoothly saturated lateral expansion so extreme sizes (Size 200-300%) stay
+  // organically round instead of slamming sideways into flat vertical box walls.
+  const latVol=1.45*Math.tanh(vol/1.45)
+  const spreadOut=(.034*latVol+.012*(width/25)+.012*wGlobe+.010*wTear+.006*wPerky-.003*wSculpt)*(1-.25*rndPos)
+  const spreadIn=(.014*latVol+.008*(width/25)+.004*wGlobe+.003*wTear-.002*wSculpt)*(1-.40*rndPos)
+  const upExpand=.006*posVol+.008*tSlope-.006*droop+.018*rndPos*(.5+.5*smooth(0,1.5,posVol))+.010*wGlobe-.006*wPerky+.006*wSculpt
   // Active inward gathering drive (only when cleavage > 0, spacing < 0, or
   // inward rotation < 0). Zero for all other presets so saved characters such
   // as Petite 01 remain bit-identical.
@@ -287,9 +318,26 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
   // (zero horizontal air gap at the inframammary fold).
   const volHang=.14+.86*smooth(-.30,1.4,vol)
   const gravHang=.068*droopPos*volHang+.014*wTear*volHang
-  const pushLift=.026*droopNeg*volHang+.012*wSculpt*volHang
+  const pushLift=.026*droopNeg*volHang+.007*wSculpt*volHang
   const bellyDrop=Math.max(-.010,.010*posVol+.005*Math.max(0,lFull)+.006*Math.max(0,uDepth)+.008*wTear-.008*wPerky-.004*wGlobe)
   const latCenter=sShift-.35*extraIn
+  // True 3D parametric sphere target for Roundness > 0 (Touched By Dibella /
+  // perched-globe geometry): radius R scales coherently in X, Y, and Z so a
+  // 100% round breast forms an actual 3D sphere (full circular top & bottom
+  // arcs) instead of a flat-top/flat-bottom Z-extruded cylinder.
+  const sphR=clamp((.064+.027*Math.max(0,vol)+.00055*projection)*(1+.004*width),.048,.128)
+  const sphThetaMax=1.72 // ~99° perched globe: full circular top/bottom without a pinched stem
+  const sphCosMax=Math.cos(sphThetaMax)
+  const sphDroopY=-.034*droopPos*smooth(-.2,1.6,vol)
+  const sphDroopZ=-.006*droopPos*smooth(-.2,1.6,vol)
+  // Compute chest-wall anchor reference for this cup (from neutral growth center)
+  let cxSum=0,cySum=0,czSum=0,cCnt=0
+  for(const {i,s:lat,y} of growth){
+    if(Math.abs(lat)<.025&&Math.abs(y)<.025){cxSum+=sign*p[i];cySum+=p[i+1];czSum+=p[i+2];cCnt++}
+  }
+  const cupCx=cCnt?cxSum/cCnt:.110
+  const cupCy=cCnt?cySum/cCnt:1.245
+  const cupCz=cCnt?czSum/cCnt:.140
   for(const {i,s:lat,y,wall,zwall} of growth){
     // Apply true Z-axis roll around each breast's center (latCenter, peak):
     // rotating evaluation coords by -tiltAngle spins the entire breast shape
@@ -297,31 +345,42 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
     const dLat=lat-latCenter,dY=y-peak
     const latRot=tiltAngle?dLat*cosT+dY*sinT:dLat
     const yR=tiltAngle?peak-dLat*sinT+dY*cosT:y
-    if(yR>=top||yR<=-low)continue
+    if(yR>=top||yR<-low*1.22)continue
     // Anatomical teardrop taper in the breast's own rotated frame:
     // Under positive gravity, upper tissue drains downward into a wider,
     // bag-like lower pole resting against the upper abdomen.
+    // Under positive Roundness, taper relaxes into a symmetric circular globe.
     const upperT=smooth(-.015,.048,yR-peak)
-    const lowerBowl=1+(.06+.10*wTear+.20*droopPos+.05*wGlobe-.05*wPerky)*(1-upperT)
-    const rndBroadOut=(.14*Math.max(0,rnd)+.26*wGlobe-.12*wTear-.08*wPerky-.08*wSculpt)*upperT
+    const lowerBowl=Math.max(.78,1+(.06*(1-rndPos)+.10*wTear+.20*droopPos+(bWidth>=0?.26:.16)*bWidth+.05*wGlobe-.05*wPerky)*(1-upperT))
+    const rndBroadOut=(.20*wGlobe-.08*wTear-.06*wPerky-.02*wSculpt)*upperT
     // Keep inner medial widening gentler on Globe/Sculpted profiles so they
     // don't push steep vertical banks against the sternum (avoiding a U-trough).
-    const rndBroadIn=(.06*Math.max(0,rnd)+.09*wGlobe-.12*wTear-.08*wPerky-.08*wSculpt)*upperT
+    const rndBroadIn=(.06*wGlobe-.08*wTear-.06*wPerky-.02*wSculpt)*upperT
     // Under positive gravity, upper tissue drains downward into the lower sack,
-    // sleeking the upper-outer and upper-inner slopes into a natural teardrop.
-    const gravTaperIn=.08*droopPos*upperT
-    const gravTaperOut=.18*droopPos*upperT
-    const wInEff=wIn*clamp(1-(.14-(uWidthIn>=0?.42:.20)*uWidthIn)*upperT+rndBroadIn-gravTaperIn,.50,1.72)*lowerBowl
-    const wOutEff=wOut*clamp(1-(.09-(uWidthOut>=0?.45:.22)*uWidthOut)*upperT+rndBroadOut-gravTaperOut,.50,1.84)*lowerBowl
+    // sleeking the upper-outer and upper-inner slopes into a natural teardrop
+    // (preventing vertical tension ridges along the upper sternum).
+    const gravTaperIn=.22*droopPos*upperT
+    const gravTaperOut=.20*droopPos*upperT
+    const wInEff=wIn*clamp(1-(.14*(1-rndPos)-(uWidthIn>=0?.42:.20)*uWidthIn)*upperT+rndBroadIn-gravTaperIn,.50,1.72)*lowerBowl
+    const wOutEff=wOut*clamp(1-(.09*(1-rndPos)-(uWidthOut>=0?.45:.22)*uWidthOut)*upperT+rndBroadOut-gravTaperOut,.50,1.84)*lowerBowl
     const u=latRot/(latRot<0?wInEff:wOutEff)
     const up=yR>peak
     // Follow the real anatomical U-shaped inframammary arc (~28% lift toward
     // the inner/outer sides) so ribcage skin below the lateral/medial curve
-    // stays 100% flush on the ribs (zero underboob webbing, round pear base).
-    const imfLift=(.28-.06*wGlobe-.04*wTear)*Math.min(1,u*u)+.06*smooth(0,-.85,u)
+    // stays 100% flush on the ribs. Soften toward a true circular arc under
+    // positive Roundness or positive Under-breast fold, and shape directly
+    // with Under-breast curve.
+    const imfLift=clamp((.28*(1-.82*rndPos-.30*Math.max(0,fSoft))+.20*uCurve-.06*wGlobe-.04*wTear)*Math.min(1,u*u)+(.06*(1-.85*rndPos)+.05*uCurve)*smooth(0,-.85,u),0,.52)
     const lowEff=low*(1-imfLift)
     const q=up?(yR-peak)/(top-peak):(peak-yR)/(peak+lowEff)
     const r2=u*u+q*q
+    const r=Math.sqrt(r2)
+    const qSigned=up?q:-q
+    // Two-zone 3D inframammary crease drive: works across natural, sculpted,
+    // and spherical globe breasts alike; sharpened by negative foldSoftness
+    // and softened/closed by positive foldSoftness.
+    const creaseRaw=.35*smooth(.20,1.1,posVol)+1.15*Math.max(0,uDepth)-.45*Math.max(0,-uDepth)+.65*Math.max(0,-fSoft)*smooth(-.28,.05,vol)+.25*Math.max(0,uCurve)+.24*wSculpt+.15*wGlobe-.30*wPerky
+    const creaseDrive=clamp(creaseRaw,0,1.45)*(1-.55*smooth(.20,.95,droopPos))*(1-.88*Math.max(0,fSoft))
     let dx=0,dome=0,outer=0
     if(r2<1){
       const m=1-r2
@@ -329,60 +388,91 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
       const tUp=smooth(-.03,.045,yR-peak)
       const inner=smooth(.18,-.72,u)
       outer=smooth(-.15,.75,u)
-      // Smooth C2 rim taper so power-sphere profiles meet the chest wall cleanly.
-      const rim=smooth(1,.82,r2)
+      // Smooth C2 rim taper so profiles meet the chest wall cleanly across
+      // multiple triangle rows (no sawtooth crease or dangling double-fold lip).
+      const rimBase=smooth(1,.82,r2)
+      const rimGlobe=smooth(1,.74,r2)
       const vWeight=r2>1e-6?(q*q)/r2:0
       const pLower=pHoriz+(pVert-pHoriz)*vWeight
-      const pBase=clamp((pLower+(pUpper-pLower)*tUp)*(1+.18*inner*(1-.45*iSlope))*(1-.14*sShape*outer),.76,2.45)
-      const pEff=rnd>=0?pBase+(1.05-pBase)*.80*rnd:pBase+(1.85-pBase)*.65*(-rnd)
-      const shape=Math.pow(m,pEff)*rim
+      const pBase=clamp((pLower+(pUpper-pLower)*tUp)*(1+.18*(1-rndPos)*inner*(1-.45*iSlope))*(1-.14*sShape*outer),.76,2.45)
+      // True 3D spherical globe shaping for Roundness:
+      // +100% transitions smoothly into a true hemispherical/globe profile
+      // (m^0.56 with C2 rim + upper-hemisphere chest-slope fill +
+      // 3D spherical radial equatorial inflation sin(θ_max r) - r sin(θ_max)).
+      // -100% tapers smoothly into a sleek conical/teardrop slope.
+      const shapeBase=Math.pow(m,rndNeg>0?pBase+(1.85-pBase)*.65*rndNeg:pBase)*rimBase
+      const shapeGlobe=Math.pow(m,.56)*rimGlobe
+      const shape=rndPos>0?shapeBase+(shapeGlobe-shapeBase)*rndPos:shapeBase
       dome=shape*wall
-      const soft=m*rim*wall
-      const qSigned=up?q:-q
-      // Soft-tissue Gravity Z (soft-bag drape against upper abdomen):
-      // - Upper slope scoops sleekly concave toward chest wall (-Z)
-      // - Mid-lower projection settles slightly flatter against the upper
-      //   abdomen instead of jutting forward, transferring volume into bottom
-      //   width and vertical droop along the abdomen.
-      // - Negative gravity (push-up) fills the upper pole and lifts the crown
+      const globeDome=shapeGlobe*wall
+      const soft=m*(rndPos>0?rimBase+(rimGlobe-rimBase)*rndPos:rimBase)*wall
+      // Soft-tissue Gravity Z (upper-slope scoop + push-up lift; main pendulum
+      // swing back toward upper abdomen is applied coherently via cos/sin below).
       const upperScoop=up?Math.sin(Math.PI*clamp(q,0,1))*dome:0
       const lowerRound=smooth(.20,-.55,qSigned)*dome
-      // Flatten the projecting front/mid-lower bag belly slightly toward the
-      // upper abdomen while leaving the rear fold (qSigned < -0.55) untouched.
-      const bagFlat=droopPos>0?-.008*droopPos*smooth(.45,-.15,qSigned)*smooth(-.60,-.18,qSigned)*dome:0
-      const gravZ=-.017*droopPos*upperScoop+.008*droopPos*lowerRound+bagFlat+.012*droopNeg*tUp*dome
+      const gravZ=-.015*droopPos*upperScoop+.006*droopPos*lowerRound+.012*droopNeg*tUp*dome
       const rotZ=.010*rot*(outer-inner)*dome
-      // Gentle under-breast crease seating into the U-arc fold (fades out under
-      // strong gravity so the hanging fold never gets pushed back into the ribs).
-      const creaseDrive=Math.min(1.10,Math.max(0,.42*smooth(.20,1.1,posVol)+Math.max(0,uDepth)+.28*wSculpt+.15*wGlobe-.35*wPerky))*(1-.85*smooth(0,.65,droopPos))
-      const imfTuck=creaseDrive>0?-.0042*creaseDrive*smooth(-.70,-.94,qSigned)*smooth(-1,-.88,qSigned)*wall:0
-      const rndAmp=rnd>=0?.011*rnd*tUp*dome-.004*rnd*(1-tUp)*smooth(.35,-.35,qSigned)*dome:-.006*(-rnd)*dome
+      // Lower-pole 3D overhang lip immediately above the inframammary crease.
+      const lowerArc=r>1e-4?smooth(-.12,-.52,qSigned/r):0
+      const lipBand=smooth(.18,.58,r)*smooth(.96,.74,r)*lowerArc*wall
+      const lipZ=.012*Math.max(0,uDepth)*lipBand
+      // True 3D globe projection + upper-hemisphere chest-slope neutralization:
+      // adds bold spherical volume at small/medium sizes and tapers cleanly at
+      // extreme sizes (200-300%) so large globes stay spherical rather than
+      // extruding forward into a long horizontal cylinder.
+      const globeSternumEase=1-.38*rndPos*smooth(.048,.010,sign*p[i])*(1-clPos)
+      const globeProj=(.023*(1-.42*smooth(.6,2.3,posVol)))*rndPos
+      const globeUpper=.014*rndPos*smooth(.05,.72,qSigned)
+      const rndAmp=rndPos>0?(globeProj+globeUpper)*globeSternumEase*globeDome:-.005*rndNeg*dome
       const uZIn=(uWidthIn>=0?.015:.006)*uWidthIn,uZOut=(uWidthOut>=0?.016:.006)*uWidthOut
-      const slopeZ=(.011*tSlope*tUp+.010*iSlope*inner+.011*sShape*outer+.012*uDepth*(1-tUp)+upperT*(uZIn*inner+uZOut*outer))*dome
+      const slopeZ=(.011*tSlope*tUp+.010*iSlope*inner+.011*sShape*outer+.010*uDepth*(1-tUp)+upperT*(uZIn*inner+uZOut*outer))*dome+lipZ
       const poleAmp=amp*(1+.20*uFull*tUp+.22*lFull*(1-tUp))+.009*(uFull*tUp+lFull*(1-tUp))+.008*cl*inner
       // Tight local crown-pivot weight around the front apex.
       const crownPivot=(nipU||nipV)?Math.exp(-r2/.26)*dome:0
       const nipZ=crownPivot?(.0055*(nipU*u+nipV*qSigned)*crownPivot):0
       // Soften medial-sternum wall on Full Globe / Sculpted profiles when
       // Cleavage is not actively gathering, avoiding any rigid U-trough.
-      const sternumEase=1-.35*(wGlobe+wSculpt+.5*Math.max(0,rnd))*smooth(.055,.012,sign*p[i])*(1-clPos)
+      const sternumEase=1-.35*(wGlobe+wSculpt)*smooth(.055,.012,sign*p[i])*(1-clPos)
       // Expressive 5-profile Z sculpting (calibrated to TWB DoubleMelon,
       // AntBody/Gravity2, Athletic, and PushUp):
       const profZ=(
-        (.014+.018*tUp)*wGlobe+
-        (-.010*upperScoop+.014*lowerRound)*wTear+
+        (.012+.014*tUp)*wGlobe+
+        (-.008*upperScoop+.012*lowerRound)*wTear+
         (-.010+.005*smooth(.55,-.25,qSigned))*wPerky+
-        (.018+.012*tUp)*wSculpt
+        (.011+.007*tUp)*wSculpt
       )*sternumEase*dome
-      const zAdd=poleAmp*dome+rndAmp+profZ+slopeZ+gravZ+rotZ+imfTuck+nipZ
-      p[i+2]+=zAdd
-      // 3D lateral rounding: smooth radial pear/circular profile tapering
-      // cleanly into the U-arc bottom rim.
+      const zAdd=poleAmp*dome+rndAmp+profZ+slopeZ+gravZ+rotZ+nipZ
+      // True 3D pendulum rotation for Gravity (calibrated to TWB BreastGravity2):
+      // Swings projecting tissue smoothly DOWN (-Y = -zProj * sin θ) AND BACK
+      // toward the upper abdomen (-Z = -zProj * (1 - cos θ)), preserving round
+      // curvature across every mix of Size, Roundness, Lower fullness, and Gravity
+      // (zero flat vertical front cliff, zero horizontal bottom table/double crease).
+      const zProjRaw=Math.max(0,zAdd+.034*dome)
+      const zProj=.115*Math.tanh(zProjRaw/.115)
+      const pendDrive=Math.min(1.25,droopPos+.20*wTear+.12*Math.max(0,fSoft))
+      const pendAngle=.76*pendDrive*(.82+.18*smooth(.50,-.35,qSigned))
+      const pendSin=pendAngle>0?Math.sin(pendAngle):0
+      const pendBack=pendAngle>0?(1-Math.cos(pendAngle)):0
+      p[i+2]+=zAdd-zProj*pendBack
+      // 3D lateral rounding: smooth m^1.25 radial falloff prevents side-wall
+      // pileup/cubism at large sizes, tapering cleanly into the U-arc bottom.
       const spread=spreadIn+(spreadOut-spreadIn)*smooth(-.25,.25,u)
-      const pearLat=m*(1-(.34-.18*wGlobe-.14*wTear-.10*wSculpt)*smooth(-.20,-.95,qSigned))*wall
+      const pearLat=Math.pow(m,1.25)*(1-(.34-.18*wGlobe-.14*wTear-.10*wSculpt-.30*rndPos)*smooth(-.20,-.95,qSigned))*wall
       const uLatIn=(uWidthIn>=0?.022:.010)*uWidthIn,uLatOut=(uWidthOut>=0?.024:.010)*uWidthOut
-      const profLat=(.007*rnd+.016*wGlobe+.014*wTear+.006*wPerky-.012*wSculpt)*(u<0?.35+.65*clPos:1)
+      const profLat=(.012*wGlobe+.010*wTear+.006*wPerky-.003*wSculpt)*(u<0?.35+.65*clPos:1)
       const rndLat=(profLat+.011*sShape*outer-.006*iSlope*inner+upperT*(uLatIn*inner+uLatOut*outer))*soft
+      // True 3D spherical equatorial radial inflation (θ_max = 1.82 rad ≈ 104°):
+      // sin(θ_max r) - r sin(θ_max) is 0 at apex & rim, peaking at the equator.
+      // Taper cleanly before the rim (smooth(.95,.55,r)) and relax lower-pole Y
+      // inflation under strong gravity so it never creates a dangling lower lip.
+      // On the medial side (u < 0), modulate by the circular equator √(1-q²)
+      // and sternum distance so inner halves stay round orbs instead of
+      // slamming into a flat parallel vertical cleavage wall.
+      const rimFade=smooth(.95,.55,r)
+      const globeBalloon=rndPos>0&&r>1e-4?(Math.sin(1.82*r)-r*.969)*(.022+.014*smooth(0,2.2,posVol))*rndPos*rimFade*wall/r:0
+      const medArc=u<0?Math.sqrt(Math.max(0,1-q*q))*smooth(.012,.058,sign*p[i]):1
+      const globeLatX=globeBalloon*u*(u<0?(.32+.45*clPos)*medArc:1.12)
+      const globeLatY=globeBalloon*qSigned*(!up?1-.82*smooth(0,.70,droopPos):.75)
       // Coherent Z-axis roll skin displacement (spins the flesh smoothly in
       // the front X-Y plane alongside the rotated dome shape).
       const tiltDx=tiltAngle?(dLat*(cosT-1)-dY*sinT)*.42*soft:0
@@ -391,26 +481,20 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
       const splayLat=splayAmp*lowerMask*soft*(.35+.65*outer)
       const clMask=inner*smooth(.85,-.15,qSigned)
       const turnEff=turn<0&&gatherDrive>0?turn*(1-.45*gatherBlend):turn
-      // Soft-bag gravity: compute smooth forward projection off the ribcage,
-      // droop it along the upper abdomen, and stretch the bottom width laterally
-      // as the lower pole flattens against the abdomen (volume conservation).
-      const zProjRaw=Math.max(0,zAdd+.034*dome)
-      const zProj=.108*Math.tanh(zProjRaw/.108)
+      // Soft-bag bottom width stretch: as the pendulum swings tissue back
+      // against the upper abdomen, volume spreads smoothly into the bottom width.
       const bagMask=smooth(.30,-.50,qSigned)
-      const bagLat=droopPos>0?.26*droopPos*zProj*bagMask*(u<0?.55:1):0
-      dx=(spread*pearLat+rndLat+bagLat)*u+sShift*soft+tiltDx+nipDx*crownPivot+turnEff*dome*dome+rotLatEff*dome+splayLat-(cl<0?.011*cl*clMask*soft:0)
-      // Pure C2 gravitational shear proportional to actual forward projection
-      // zProj off the ribcage:
-      // - Inherits the exact C2 smoothness of the breast surface everywhere
-      //   (zero sternum pinch, zero side-profile crease, zero sawtooth even at
-      //   Size 300% + Gravity 100%).
-      // - Drapes downward along the upper abdomen right off the inframammary
-      //   crease (zero hollow air gap) without needing any hard clamp or grid.
+      const bWidthLat=bWidth>=0?.018*bWidth:.005*bWidth*smooth(-.30,.20,vol)
+      const bagLat=((droopPos>0?.22*droopPos*zProj:0)+bWidthLat*soft)*bagMask*(u<0?.35*medArc:1)
+      dx=(spread*pearLat*(u<0?.45+.55*medArc:1)+rndLat+bagLat)*u+globeLatX+sShift*soft+tiltDx+nipDx*crownPivot+turnEff*dome*dome+rotLatEff*dome+splayLat-(cl<0?.011*cl*clMask*soft:0)
       const lowQ=up?0:clamp(q,0,1)
       const bellyArc=up?0:Math.sin(Math.PI*Math.pow(lowQ,.78))*smooth(.90,.32,lowQ)*Math.max(0,1-u*u)*wall
-      const shearW=.65+.58*smooth(.55,-.45,qSigned)
-      const shearDrive=droopPos+.20*wTear
-      const hangY=-1.03*shearDrive*zProj*shearW+pushLift*smooth(-.85,.25,qSigned)*soft
+      // Fade secondary bellyArc under strong gravity or roundness so the
+      // underside stays one continuous convex curve with zero double crease.
+      const bellyEff=bellyDrop*(1-.75*smooth(0,.65,droopPos))*(1-.65*rndPos)
+      const lipY=-.0075*Math.max(0,uDepth)*lipBand*(1-.5*Math.max(0,fSoft))
+      const foldDrop=(fSoft>=0?.010:.0035)*fSoft*smooth(.15,-.75,qSigned)*smooth(-1,-.82,qSigned)*dome
+      const hangY=-zProj*pendSin-foldDrop+lipY+pushLift*smooth(-.85,.25,qSigned)*soft
       // Lift & downward tilt stay bounded near the crease when < 0 so
       // Lift=-15mm + Gravity + Tilt never pushes fold-adjacent skin into ribs.
       let liftY=yShift*soft,tiltDyEff=tiltDy
@@ -420,11 +504,61 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
         const sc=tot>1e-6?capped/tot:1
         liftY*=sc;tiltDyEff*=sc
       }
-      const yGrow=(up?(upExpand+.005*Math.max(0,rnd))*q*soft:0)-bellyDrop*bellyArc+hangY+tiltDyEff+nipDy*crownPivot
+      const yGrow=(up?upExpand*q*soft:0)+globeLatY-bellyEff*bellyArc+hangY+tiltDyEff+nipDy*crownPivot
       // BHUNP-calibrated upper-inner rounding lift when gathering cleavage so
       // the top of the cleavage forms a lush curved arc rather than a triangle.
       const clUpperLift=clPos>0?.006*clPos*dome*smooth(.35,-.55,u)*smooth(-.20,.55,qSigned):0
       p[i+1]+=liftY+yGrow+.005*cl*clMask*soft+clUpperLift
+      // True 3D parametric sphere projection for positive Roundness:
+      // Maps vertices inside r < 1 directly toward an actual 3D sphere of
+      // radius sphR (perched at θ_max = 108°), so top, bottom, and sides all
+      // curve in true circular arcs (eliminating flat-top/flat-bottom loaves).
+      if(rndPos>0){
+        const th=sphThetaMax*r
+        const sinT_s=Math.sin(th),cosT_s=Math.cos(th)
+        const dirU=r>1e-4?u/r:0,dirQ=r>1e-4?qSigned/r:0
+        // Smoothly pull sphere center slightly outward at large sphR so left
+        // & right globes remain full circles without flattening at x=0.
+        const sphCx=cupCx+sShift+Math.max(0,sphR-.076)*.38
+        const sphCy=cupCy-.012*(1-smooth(.4,1.5,posVol))+peak+.35*yShift+sphDroopY
+        const sphCzWall=cupCz-.036+sphDroopZ
+        const targetX=Math.max(.008,sphCx+sphR*sinT_s*dirU)
+        const targetY=sphCy+sphR*sinT_s*dirQ
+        const targetZ=sphCzWall+sphR*(cosT_s-sphCosMax)
+        // Full-globe C2 blend: smooth spherical curve across dome & equator,
+        // easing cleanly into the chest wall without a pinched neck or rib crossing.
+        const sphBlend=smooth(.50,1.0,rndPos)
+        const sphW=sphBlend*smooth(1,.45,r2)*wall
+        const curX=sign*p[i]+dx
+        const dSphX=targetX-curX
+        dx+=dSphX*sphW
+        p[i+1]+=(targetY-p[i+1])*sphW
+        p[i+2]+=(targetZ-p[i+2])*sphW
+      }
+    }
+    // Zone 1 — Inframammary Crease Groove right along the curved lower rim
+    // (r ≈ 0.78..1.14, q < 0): tucks cleanly into the ribcage ligament line
+    // and seats vertically so the lower pole overhangs crisply without folding.
+    if(!up&&r>.68&&r<1.18){
+      const lowerArc=smooth(-.15,-.55,qSigned/r)
+      if(lowerArc>0){
+        const grooveW=.155+.040*Math.max(0,fSoft)-.025*Math.max(0,-fSoft)
+        const dR=(r-.92)/grooveW
+        const groove=Math.exp(-dR*dR)*lowerArc*wall
+        if(creaseDrive>0){
+          p[i+2]-=.0075*creaseDrive*groove
+          p[i+1]+=.0022*creaseDrive*groove
+        }
+        // Under-breast curve directly shapes the 3D U-arc of the crease line
+        // even at Size=0; attenuates under negative underDepth so removing the
+        // crease never leaves a secondary outer ridge.
+        if(uCurve){
+          const wing=Math.min(1,u*u)
+          const uScale=(uCurve<0?smooth(-.30,.0,vol):1)*(1-.85*Math.max(0,-uDepth))*(1-.75*smooth(.2,.9,droopPos))
+          p[i+1]+=.0038*uCurve*uScale*wing*groove
+          p[i+2]-=.0024*uCurve*uScale*(.35+.65*wing)*groove
+        }
+      }
     }
     // Whole-cup medial gathering on a C2-smooth vertical & outer window (not
     // clipped by r2=1 and without a steep sternum x-ramp), so d(push)/dx <= 0
@@ -469,22 +603,81 @@ function shapeCup(p,growth,sign,s,physics,splitTilt){
   }
 }
 
-// Relax the band around the fold. The body's own fold, and the line
-// where growth meets the ribs, both soften into one curved crease.
-// ponytail: uniform Laplacian, a few passes; switch to cotangent weights if
-// it ever shrinks the lower pole visibly.
-function relaxFold(p,data,fold,amount){
+// Relax the lower-pole & inframammary transition band so:
+// 1. The neutral mesh's original crease irons out cleanly when size, gravity,
+//    or roundness lowers the breast (eliminating the double crease).
+// 2. Diagonal mesh edges along the underside stay silky-smooth.
+// Uses a gentle Taubin-like (smooth + partial inflate) pass pair so smoothing
+// irons out double-crease ridges without shrinking lower-pole volume.
+function relaxFold(p,data,fold,amount,passes=4){
   const {offsets,neighbors}=data.topology??=topology(data.anchor.length/3,data.triangles)
   const q=new Float32Array(fold.length/2*3)
-  for(let pass=0;pass<2;pass++){
+  for(let pass=0;pass<passes;pass++){
+    const lam=pass%2===0?.34:-.14
     for(let k=0,j=0;k<fold.length;k+=2,j+=3){
       const v=fold[k],s=offsets[v],e=offsets[v+1]
       let x=0,y=0,z=0
       for(let n=s;n<e;n++){const w=neighbors[n]*3;x+=p[w];y+=p[w+1];z+=p[w+2]}
-      const t=.25*fold[k+1]*amount,c=e-s,i=v*3
+      const t=lam*fold[k+1]*amount,c=e-s,i=v*3
       q[j]=p[i]+t*(x/c-p[i]);q[j+1]=p[i+1]+t*(y/c-p[i+1]);q[j+2]=p[i+2]+t*(z/c-p[i+2])
     }
     for(let k=0,j=0;k<fold.length;k+=2,j+=3){const i=fold[k]*3;p[i]=q[j];p[i+1]=q[j+1];p[i+2]=q[j+2]}
+  }
+}
+
+function relaxSternum(p,data,band,amount,passes=4){
+  const {offsets,neighbors}=data.topology??=topology(data.anchor.length/3,data.triangles)
+  const q=new Float32Array(band.length/2*3)
+  for(let pass=0;pass<passes;pass++){
+    for(let k=0,j=0;k<band.length;k+=2,j+=3){
+      const v=band[k],s=offsets[v],e=offsets[v+1]
+      let x=0,y=0,z=0
+      for(let n=s;n<e;n++){const w=neighbors[n]*3;x+=p[w];y+=p[w+1];z+=p[w+2]}
+      const t=.28*band[k+1]*amount,c=e-s,i=v*3
+      q[j]=p[i]+t*(x/c-p[i]);q[j+1]=p[i+1]+t*(y/c-p[i+1]);q[j+2]=p[i+2]+t*(z/c-p[i+2])
+    }
+    for(let k=0,j=0;k<band.length;k+=2,j+=3){const i=band[k]*3;p[i]=q[j];p[i+1]=q[j+1];p[i+2]=q[j+2]}
+  }
+}
+
+// Bilateral sternum bridge: eliminates the pinned x=0 vertical canyon and
+// vertical gravity tension creases while keeping Z(x) strictly U-shaped
+// (concave at x=0, never creating a center sternum ridge/pillar).
+// Calibrated to TWB DoubleMelon / BreastFantasy / BreastGravity2.
+// Only active when BOTH left and right breasts are edited so single-side
+// asymmetric edits keep the opposite side bit-identical.
+function shapeSternumBridge(p,sternum,L,R){
+  const big=Math.min(L.size||0,R.size||0)/100
+  const vol=big<=1?big:1+.65*(big-1)
+  const posVol=Math.max(0,vol)
+  const rndPos=Math.max(0,Math.min(L.roundness||0,R.roundness||0)/100)
+  const gPos=Math.max(0,Math.min(L.gravity||0,R.gravity||0)/100)
+  const clPos=Math.max(0,Math.min(L.cleavage||0,R.cleavage||0)/100)
+  const liftMm=(Math.min(L.lift||0,R.lift||0))/1000
+  // Keep center x=0 subtly recessed (valley floor) while smoothly bridging
+  // x=12..45mm into the inner breast slopes so Z(x) is strictly concave U-shaped.
+  const bridgeZ=(.007*rndPos*(.6+.4*smooth(.3,2.0,posVol))+.008*smooth(.5,2.3,posVol)+.007*clPos)
+  // Gravity drape Y: sternum smoothly drapes downward with heavy gravity
+  // (TWB BreastGravity2: -11% at x=0, -25% at x=21mm) so the upper-inner
+  // chest never develops vertical shear creases.
+  const bridgeDrop=(.014*gPos*(.35+.65*smooth(0,2.0,posVol)))
+  // Lateral gravity relief: gently opens inner sternum skin outward under
+  // strong gravity (TWB BreastGravity2 dLat > 0 at x=7..30mm).
+  const bridgeOpen=.0045*gPos*(1-clPos)*(.35+.65*smooth(0,2.0,posVol))
+  if(bridgeZ<=1e-5&&bridgeDrop<=1e-5&&Math.abs(liftMm)<=1e-5)return
+  for(const {i,x,ax,y,zw} of sternum){
+    const vW=smooth(-.090,-.020,y)*smooth(.090,.020,y)
+    if(!vW)continue
+    const latEnv=smooth(.062,.010,ax)*zw*vW
+    // Strictly concave across x=0: minimum at x=0 (0.28), rising smoothly
+    // outward into the medial breast wall (1.0 at ax >= 36mm).
+    const valley=.28+.72*smooth(0,.036,ax)
+    p[i+2]+=bridgeZ*latEnv*valley
+    p[i+1]+=(liftMm*.50-bridgeDrop)*latEnv*(.45+.55*smooth(0,.032,ax))
+    if(bridgeOpen>0&&ax>.003){
+      const sideBand=smooth(.003,.020,ax)*smooth(.054,.026,ax)*vW*zw
+      p[i]+=Math.sign(x)*bridgeOpen*sideBand
+    }
   }
 }
 
@@ -493,13 +686,29 @@ export function shapeBreasts(data,rest,input,bindings){
   if(!settings)return rest
   const physics=settings.physics&&settings.physics.enabled!==false
   const p=rest.positions.slice()
-  for(const {side,sign,growth,fold} of patches(data)){
+  const pair=patches(data)
+  for(const {side,sign,growth,fold} of pair){
     if(!settings[side])continue
     const s=settings[side]
     shapeCup(p,growth,sign,s,physics,settings.splitTilt===true)
-    const relaxDrive=Math.max(s.size||0,physics?0:(s.gravity||0),(s.lower||0)*.7,(s.tilt||0)*.6,(s.underDepth||0)*.6)
-    if(relaxDrive>0)relaxFold(p,data,fold,smooth(0,140,relaxDrive))
+    const sharpSuppress=1-.65*clamp(-(s.foldSoftness||0)/100,0,1)*clamp((s.underDepth||0)/100,0,1)
+    const relaxDrive=Math.max(s.size||0,s.gravity||0,(s.roundness||0)*.9,(s.lower||0)*.7,(s.tilt||0)*.6,(s.foldSoftness||0)*1.3,Math.max(0,-(s.underDepth||0))*.9)*sharpSuppress
+    if(relaxDrive>0){
+      const amt=smooth(0,110,relaxDrive)
+      const passes=relaxDrive>120?6:4
+      relaxFold(p,data,fold,amt,passes)
+    }
   }
-  const breastCages=physics?settleBreasts(p,patches(data),settings,rest.positions,bindings):null
+  if(settings.left&&settings.right){
+    shapeSternumBridge(p,pair.sternum,settings.left,settings.right)
+    const stDrive=Math.min(
+      Math.max(settings.left.size||0,settings.left.roundness||0,settings.left.gravity||0,settings.left.cleavage||0,(settings.left.shapeProfile||0)*.5),
+      Math.max(settings.right.size||0,settings.right.roundness||0,settings.right.gravity||0,settings.right.cleavage||0,(settings.right.shapeProfile||0)*.5)
+    )
+    if(stDrive>20){
+      relaxSternum(p,data,pair.sternumRelax,smooth(20,140,stDrive),stDrive>120?6:4)
+    }
+  }
+  const breastCages=physics?settleBreasts(p,pair,settings,rest.positions,bindings):null
   return {...rest,positions:p,breastCages}
 }

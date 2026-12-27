@@ -1,5 +1,5 @@
 import {settleBreasts} from './breast-physics.js'
-import {formAmount,formGrid,formSliders,mix,shapeForm} from './breast-form.js'
+import {formAmount,formGrid,formSliders,mix,pressMidline,restOnBody,shapeForm} from './breast-form.js'
 import {clamp,contact,smooth,topology} from '../math/mesh.js'
 
 export const breastControls=[
@@ -604,7 +604,7 @@ function relaxSternum(p,data,band,amount,passes=4){
 // Calibrated to TWB DoubleMelon / BreastFantasy / BreastGravity2.
 // Only active when BOTH left and right breasts are edited so single-side
 // asymmetric edits keep the opposite side bit-identical.
-function shapeSternumBridge(p,sternum,L,R){
+function shapeSternumBridge(p,sternum,L,R,formed){
   const big=Math.min(L.size||0,R.size||0)/100
   const vol=big<=1?big:1+.65*(big-1)
   const posVol=Math.max(0,vol)
@@ -622,8 +622,14 @@ function shapeSternumBridge(p,sternum,L,R){
   // Lateral gravity relief: gently opens inner sternum skin outward under
   // strong gravity (TWB BreastGravity2 dLat > 0 at x=7..30mm).
   const bridgeOpen=.0045*gPos*(1-clPos)*(.35+.65*smooth(0,2.0,posVol))
+  // Pressed together, the skin above the contact is carried forward with the
+  // breasts and closes the notch between them into a soft V.
+  // Wide upper slopes close the notch themselves.
+  const wideTop=clamp(Math.min((L.upperWidth||0)+(L.upperWidthIn||0),(R.upperWidth||0)+(R.upperWidthIn||0))/100,0,1)
+  const bridgeTop=.010*(1-wideTop)*clPos*formed*smooth(.2,1.2,vol)
   if(bridgeZ<=1e-5&&bridgeDrop<=1e-5&&Math.abs(liftMm)<=1e-5)return
   for(const {i,x,ax,y,zw} of sternum){
+    if(bridgeTop)p[i+2]+=bridgeTop*smooth(.010,.045,y)*smooth(.110,.065,y)*smooth(.045,0,ax)*zw
     const vW=smooth(-.090,-.020,y)*smooth(.090,.020,y)
     if(!vW)continue
     const latEnv=smooth(.062,.010,ax)*zw*vW
@@ -644,7 +650,7 @@ export function shapeBreasts(data,rest,input,bindings){
   if(!settings)return rest
   const physics=settings.physics&&settings.physics.enabled!==false
   const p=rest.positions.slice()
-  const pair=patches(data)
+  const pair=patches(data),forms=[]
   for(const patch of pair){
     const {side,sign,growth,fold}=patch
     if(!settings[side])continue
@@ -658,17 +664,17 @@ export function shapeBreasts(data,rest,input,bindings){
       const only=ids=>Object.fromEntries(ids.map(id=>[id,s[id]])),cup=(edit,split=false)=>{
         const q=rest.positions.slice();shapeCup(q,growth,sign,edit,physics,split);return q
       }
-      const plain=cup(only(formSliders)),bent=s.shapeProfile||s.topSlope||s.cleavage
+      const plain=cup(only(formSliders)),shapers=formSliders.filter(id=>id!=='size'&&id!=='roundness'),bent=shapers.some(id=>s[id])
       const base=bent?cup(only(['size','roundness'])):plain
-      const moved=bent?cup({...s,shapeProfile:0,topSlope:0,cleavage:0},settings.splitTilt===true):p
+      const moved=bent?cup({...s,...Object.fromEntries(shapers.map(id=>[id,0]))},settings.splitTilt===true):p
       const shift=c=>bent?mix(p[c]-plain[c],moved[c]-base[c],amount):p[c]-plain[c]
       const formed=plain.slice()
-      const held=shapeForm(data,patch,rest.positions,formed,s)
+      const form=shapeForm(data,patch,rest.positions,formed,s)
+      forms.push({patch,form,amount})
       for(let k=0;k<growth.length;k++){
-        const i=growth[k].i,free=1-held[k]
-        const x=sign*formed[i],dx=free*sign*shift(i)
-        // Movement toward the midline stops at the other side.
-        p[i]=sign*(dx<0?x-contact(-dx,Math.max(0,x-.0016)):x+dx)
+        const i=growth[k].i,free=1-form.held[k]
+        const dx=free*sign*shift(i)
+        p[i]=formed[i]+sign*(dx<0?-contact(-dx,.030):dx)
         p[i+1]=formed[i+1]+free*shift(i+1);p[i+2]=formed[i+2]+free*shift(i+2)
       }
     }
@@ -681,7 +687,7 @@ export function shapeBreasts(data,rest,input,bindings){
     }
   }
   if(settings.left&&settings.right){
-    shapeSternumBridge(p,pair.sternum,settings.left,settings.right)
+    shapeSternumBridge(p,pair.sternum,settings.left,settings.right,forms.length===2?Math.min(forms[0].amount,forms[1].amount):0)
     const stDrive=Math.min(
       Math.max(settings.left.size||0,settings.left.roundness||0,settings.left.gravity||0,settings.left.cleavage||0,(settings.left.shapeProfile||0)*.5),
       Math.max(settings.right.size||0,settings.right.roundness||0,settings.right.gravity||0,settings.right.cleavage||0,(settings.right.shapeProfile||0)*.5)
@@ -689,6 +695,11 @@ export function shapeBreasts(data,rest,input,bindings){
     if(stDrive>20){
       relaxSternum(p,data,pair.sternumRelax,smooth(20,140,stDrive),stDrive>120?6:4)
     }
+  }
+  // Last, so it bounds every slider above and not only cleavage.
+  for(const {patch,form,amount} of forms){
+    if(form.corner.length)relaxSternum(p,data,form.corner,1,4)
+    restOnBody(p,patch,form);pressMidline(p,patch,form,amount)
   }
   const breastCages=physics?settleBreasts(p,pair,settings,rest.positions,bindings):null
   return {...rest,positions:p,breastCages}

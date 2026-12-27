@@ -150,7 +150,7 @@ function transfer(c,p,delta,q,t,bind){
   const d=vec(),v=vec(),local=vec()
   const outward=c.midline&&!bind?vec().set(c.sign,0,0).applyQuaternion(q):null
   const fwd=c.midline&&!bind?c.normal.clone().applyQuaternion(q):null
-  const minGap=.0014
+  const minGap=.0008
   for(const pt of c.bindings){
     d.setScalar(0)
     for(let j=0;j<pt.weights.length;j++){

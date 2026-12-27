@@ -1,4 +1,4 @@
-import {clamp,smooth} from '../math/mesh.js'
+import {clamp,contact,smooth} from '../math/mesh.js'
 
 // Target form for a full or round breast, built from its meridians.
 //
@@ -20,6 +20,8 @@ const RAD=Math.PI/180,COS=.87,SIN=.49 // chest tangent and normal, about 29 degr
 const S0=-.13,S1=.165,Y0=-.17,Y1=.165,STEP=.005,NS=Math.round((S1-S0)/STEP)+1,NY=Math.round((Y1-Y0)/STEP)+1
 const POLE_S=-.012,POLE_Y=-.012,AXIS=18*RAD
 const CLEAR=.012
+// Half the distance kept between the two sides.
+export const MIDLINE=.0008
 const AX=Math.sin(AXIS),AZ=Math.cos(AXIS)
 
 // The neutral skin as a regular grid over the chest tangent plane. Every cell
@@ -89,7 +91,7 @@ export function formAmount({size=0,roundness=0,shapeProfile=0}){
 
 // Sliders that bend the meridians themselves. Added on top as displacements
 // they would dent the sphere instead of changing the shape.
-export const formSliders=['size','roundness','shapeProfile','topSlope','cleavage']
+export const formSliders=['size','roundness','shapeProfile','topSlope','cleavage','gravity','upperWidth','upperWidthIn','upperWidthOut','innerSlope']
 
 // The profiles as changes to the same curve, so any two of them blend into a
 // breast: size of the base, depth against width, height, the four leaving
@@ -109,11 +111,12 @@ function profileAt(percent){
 
 // Move the points of one side to the form. `p` holds the body before any
 // breast edit, `out` the shape to blend from. Returns how firmly each point is
-// held by the ribs, so other sliders fade out where the breast is attached.
+// held by the ribs, so other sliders fade out where the breast is attached,
+// with the sphere it used.
 export function shapeForm(data,patch,p,out,settings){
   const {vol,round,amount}=formAmount(settings)
   if(!amount)return null
-  const held=new Float32Array(patch.growth.length);let n=0
+  const held=new Float32Array(patch.growth.length),hangs=new Float32Array(patch.growth.length).fill(-1),inside=new Float32Array(patch.growth.length),corner=[];let n=0
   // Roundness has the last word: at 100% every profile is the same sphere and
   // only its height on the chest still differs.
   const [base,deepen,height,...turn]=profileAt(settings.shapeProfile||0),free=1-round
@@ -121,7 +124,10 @@ export function shapeForm(data,patch,p,out,settings){
   // A small breast has little weight to drop.
   const heavy=smooth(-.30,.70,vol)
   const slope=clamp((settings.topSlope||0)/100+free*fill,-1.2,1.3),full=Math.max(0,slope),lean=Math.max(0,-slope)
-  const gather=clamp((settings.cleavage||0)/100,-1,1)
+  const gather=clamp((settings.cleavage||0)/100,-1,1),press=Math.max(0,gather)
+  // Weight lowers the whole breast on a fixed attachment: the upper slope draws
+  // out long and the lower side hangs over the fold.
+  const load=clamp((settings.gravity||0)/100,-1,1)*(.35+.65*heavy),sag=Math.max(0,load),rise=Math.max(0,-load)
   const {growth,grid,sign,center}=patch,read=sampler(data,grid,p,sign),v3=()=>[0,0,0]
   const pole=v3(),chest=v3(),V=Math.max(0,vol)
   const midAt=y=>{const g=clamp((y-Y0)/STEP,0,NY-1.001),j=g|0;return grid.mid[j]+(g-j)*(grid.mid[j+1]-grid.mid[j])}
@@ -136,36 +142,71 @@ export function shapeForm(data,patch,p,out,settings){
   const natural=deep+k*Math.log1p(Math.exp((cap-deep)/k))
   const long=mix((1+.24*smooth(.060,.100,lead))*deepen,1,round)
   const globe=.064+.052*Math.tanh(vol/1.7)
-  const R=mix(natural*base,globe,round)
-  const Cz=mix(chest[2]+lead-natural*base*long,chest[2],round)
+  // A pressed breast swells a little, since its volume stays the same.
+  const R=mix(natural*base,globe,round)*(1+.030*press*press)
+  const Cz=mix(chest[2]+lead-natural*base*long,chest[2],round)-.006*sag
   // A shallow breast is a cap: it leaves the sphere at the angle set by its
   // depth over its base, never reaches the equator, and is only as wide as
   // that base.
   const shallow=mix(Math.min(1,2*Math.atan(lead/.060)/(90*RAD)),1,round),wide=R*Math.sin(90*RAD*shallow)
   // Two circles need their own room, so a bigger pair moves apart.
-  const own=sign*p[center]-.022,need=wide+mix(mix(.010,.004,round),.002,Math.max(0,gather))
-  const near=own-.012*Math.max(0,gather)+.010*Math.max(0,-gather)
+  const own=sign*p[center]-.022,need=wide+mix(.010,.004,round)
+  const near=own+.010*Math.max(0,-gather)
   // A cap turns about the middle of its base, in front of the sphere centre.
-  const Cx=near-AX*R*Math.cos(90*RAD*shallow)+.006*Math.log1p(Math.exp((need-near)/.006))
+  const apart=near-AX*R*Math.cos(90*RAD*shallow)+.006*Math.log1p(Math.exp((need-near)/.006))
+  // Cleavage brings the pair together until the spheres overlap across the
+  // midline. pressMidline() turns that overlap into a flat contact.
+  const Cx=apart-press*contact(Math.max(0,apart-mix(.78,.74,round)*wide),.050)
   // The upper chest carries the breast. Growth goes down, not over the collarbone.
   const over=wide-mix(.070,.078,round)
-  const Cy=pole[1]+mix(-.002,.004,round)+height*mix(1,.4,round)*(height<0?heavy:1)-.006*Math.log1p(Math.exp(over/.006))
+  const level=pole[1]+mix(-.002,.004,round)+height*mix(1,.4,round)*(height<0?heavy:1)-.006*Math.log1p(Math.exp(over/.006))
+  const Cy=level-.036*sag*smooth(-.3,1.6,vol)+.024*rise
   // A full upper slope leaves the sphere near the front and runs out level
   // before it comes down to the chest. A lean one drops early and sweeps in.
-  const above=mix(26+free*up,70,round),crest=mix(above,mix(24,40,round),Math.min(1,full))
-  const leave=[mix(crest,mix(20,46,round),Math.min(1,lean)),mix(90+down*(down>0?heavy:1),98,round),mix(92+side,112,round),mix(66+inner,82,round)+6*Math.max(0,gather)].map(x=>x*RAD*shallow)
-  const reach=[clamp(mix(.108,.106,round)+.005*V+free*higher+.012*full+.010*round*smooth(.075,.105,R),.09,.130),clamp(mix(.050,.050,round)+.62*Math.max(0,pole[1]-Cy+wide-.060),.046,.112),clamp(.098+.10*Math.max(0,wide-.06),.09,.108),0]
+  const above=mix(26+free*up,70,round)-mix(8,26,round)*sag+10*rise,crest=mix(above,mix(24,40,round),Math.min(1,full))
+  const leave=[mix(crest,mix(20,46,round),Math.min(1,lean)),mix(90+down*(down>0?heavy:1),98,round)+12*sag-6*rise,mix(92+side,112,round),mix(mix(66+inner,82,round),86,press)].map(x=>x*RAD*shallow)
+  const reach=[clamp(mix(.108,.106,round)+.005*V+free*higher+.012*full+.010*round*smooth(.075,.105,R),.09,.130),clamp(mix(.050,.050,round)+.62*Math.max(0,pole[1]-level+wide-.060)+.008*press,.046,.112),Math.max(.066,clamp(.098+.10*Math.max(0,wide-.06),.09,.108)-.4*smooth(.105,.080,R)*(apart-Cx)),0]
   // Fillet handles: a long soft slope above, a short one in the fold.
-  const from=[.62+.62*full-.22*Math.min(1,lean),.34,.55,.40],to=[Math.max(.25,.62-.30*full+.30*lean),.30,.50,.45]
+  const from=[.62+.62*full-.22*Math.min(1,lean),.34,.55,.40+.15*press],to=[Math.max(.25,.62-.30*full+.30*lean),.30,.50,.45+.35*press]
   const A=v3(),B=v3(),P=v3(),D=v3()
+  // Upper slope width: at each height the slope widens toward the breadth the
+  // breast has at its middle. With cleavage both sides then meet in the same
+  // plane as the globes, all the way up. Inner slope fills the inner flank.
+  const wideIn=clamp(((settings.upperWidth||0)+(settings.upperWidthIn||0))/100,-1,1),wideOut=clamp(((settings.upperWidth||0)+(settings.upperWidthOut||0))/100,-1,1)
+  const flank=clamp((settings.innerSlope||0)/100,-1,1),ridge=Cx+R*AX*long
+  read(POLE_S,POLE_Y+reach[0],A);const crown=Math.max(.04,A[1]-Cy)
+  const widen=(X,Y,t)=>{
+    if(!wideIn&&!wideOut&&!flank)return X
+    const h=(Y-Cy)/crown,off=X-ridge,body=smooth(1.0,.82,t),high=smooth(.02,.62,h)*smooth(1.02,.55,h)
+    if(off<0){
+      const k=high*(wideIn>0?wideIn*mix(.75,1.75,press):.32*wideIn)+(flank>0?mix(.14,.30,press):.16)*flank*smooth(-.75,-.1,h)*smooth(1.04,.80,h)
+      if(k<=0)return X-off*-k*body
+      // It may press a little past the midline, where the contact flattens it.
+      return X-contact(-off*k*body,Math.max(0,X+mix(-.004,.010,press)))
+    }
+    return X+off*body*high*(wideOut>0?.38:.26)*wideOut
+  }
+  // Skin over the ribs is drawn along with a gathered breast, or the lower
+  // inner side would have to double back to reach its old attachment. The
+  // midline and the flank stay where they are.
+  const drawn=.80*(apart-Cx)
+  const slide=(s,y)=>{if(drawn<=0)return 0;const m=s-midAt(y);return drawn*smooth(0,.075,m)*smooth(.215,.11,m)*smooth(-.165,-.10,y)*smooth(.150,.095,y)}
+  const skin=(s,y,o)=>read(s-slide(s,y),y,o)
+  const square=2+Math.max(0,wideIn)*6*mix(.6,1,press)
   for(const {i,s,y} of growth){
     const ds=s-POLE_S,dy=y-POLE_Y,d=Math.hypot(ds,dy),c=d>1e-6?ds/d:1,q=d>1e-6?dy/d:0
     reach[3]=Math.max(.03,POLE_S-midAt(y)-.0035)
-    const inv=around(reach.map(x=>1/(x*x)),c,q),E=1/Math.sqrt(inv),t=d/E
-    held[n++]=amount*smooth(.78,1.04,t)
+    // Wide upper slopes stay attached along the breastbone all the way up; the
+    // ellipse becomes a rounded corner there.
+    const pow=c<0&&q>0?square:2
+    const E=pow===2?1/Math.sqrt(around(reach.map(x=>1/(x*x)),c,q)):((-c/reach[3])**pow+(q/reach[0])**pow)**(-1/pow),t=d/E
+    held[n]=amount*smooth(.78,1.04,t)
+    // Below, toward the midline, the fold, the sternum and the contact meet.
+    const w=amount*press*smooth(.66,.88,t)*smooth(1.40,1.12,t)*smooth(.15,-.35,c)*smooth(.25,-.15,q)
+    if(w>.01)corner.push(i/3,w)
     let X=sign*p[i],Y=p[i+1],Z=p[i+2]
     if(t<1){
-      read(POLE_S+E*c,POLE_Y+E*q,A);read(POLE_S+.90*E*c,POLE_Y+.90*E*q,B)
+      skin(POLE_S+E*c,POLE_Y+E*q,A);skin(POLE_S+.90*E*c,POLE_Y+.90*E*q,B)
       // Sphere point and its outward tangent, about an axis turned slightly out.
       const on=(a,o,g)=>{const sn=Math.sin(a),cs=Math.cos(a);o[0]=Cx+R*(sn*c*AZ+long*cs*AX);o[1]=Cy+R*sn*q;o[2]=Cz+R*(long*cs*AZ-sn*c*AX)
         if(g){g[0]=cs*c*AZ-long*sn*AX;g[1]=cs*q;g[2]=-long*sn*AZ-cs*c*AX}}
@@ -176,11 +217,15 @@ export function shapeForm(data,patch,p,out,settings){
       let th=around(leave,c,q)
       if(front(th)<CLEAR){let lo=.35,hi=th;for(let n=0;n<12;n++){const g=.5*(lo+hi);if(front(g)<CLEAR)hi=g;else lo=g};th=lo}
       on(th,P,D)
-      const gap=Math.hypot(A[0]-P[0],A[1]-P[1],A[2]-P[2]),m0=gap*3*around(from,c,q)*.5,m1=gap*3*around(to,c,q)*.5
+      // Past the midline the skin turns down along the contact, not through it.
+      const cut=smooth(0,.004,MIDLINE-P[0])
+      if(P[0]<MIDLINE)P[0]=MIDLINE
+      if(cut){D[0]=mix(D[0],Math.max(0,D[0]),cut);const l=Math.hypot(...D)||1;for(let e=0;e<3;e++)D[e]/=l}
+      const gap=Math.hypot(A[0]-P[0],A[1]-P[1],A[2]-P[2]),m0=gap*1.5*around(from,c,q),m1=gap*1.5*around(to,c,q)
       const bl=Math.hypot(A[0]-B[0],A[1]-B[1],A[2]-B[2])||1,T=[(A[0]-B[0])/bl,(A[1]-B[1])/bl,(A[2]-B[2])/bl]
       // Where the breast hangs past its attachment it enters the ribs head on.
       // Above, the chest always runs into it in one sweep.
-      const hang=smooth(-.012,.010,(P[0]-A[0])*T[0]+(P[1]-A[1])*T[1]+(P[2]-A[2])*T[2])*smooth(.75,.15,q)
+      const hang=smooth(-.012,.010,(P[0]-A[0])*T[0]+(P[1]-A[1])*T[1]+(P[2]-A[2])*T[2])*smooth(.75,.15,q)*(c<0?1-.75*press*c*c*smooth(-.45,0,q):1)
       T[0]=mix(T[0],-N0,hang);T[1]=mix(T[1],0,hang);T[2]=mix(T[2],-N2,hang)
       const tl=Math.hypot(...T)||1;for(let e=0;e<3;e++)T[e]/=tl
       const curve=(u,o)=>{const u2=u*u,u3=u2*u,h0=2*u3-3*u2+1,h1=u3-2*u2+u,h2=3*u2-2*u3,h3=u3-u2
@@ -190,9 +235,53 @@ export function shapeForm(data,patch,p,out,settings){
       const walk=t*(R*th+L)
       if(walk<=R*th)on(walk/R,a)
       else{const w=walk-R*th;let n=1;while(n<8&&len[n]<w)n++;curve((n-1+(w-len[n-1])/(len[n]-len[n-1]||1))/8,a)}
-      X=a[0];Y=a[1];Z=a[2]
-    }
-    out[i]+=amount*(sign*X-out[i]);out[i+1]+=amount*(Y-out[i+1]);out[i+2]+=amount*(Z-out[i+2])
+      Y=a[1];Z=a[2];X=widen(a[0],Y,t)
+      if(q<0){hangs[n]=A[1];inside[n]=smooth(1,.86,t)}
+      // Pinned against the other side, it no longer follows smaller edits.
+      held[n]=1-(1-held[n])*(1-.85*amount*press*smooth(.030,.004,X))
+    }else if(slide(s,y)>0&&read(s,y,B)&&skin(s,y,A)){X+=A[0]-B[0];Y+=A[1]-B[1];Z+=A[2]-B[2]}
+    out[i]+=amount*(sign*X-out[i]);out[i+1]+=amount*(Y-out[i+1]);out[i+2]+=amount*(Z-out[i+2]);n++
   }
-  return held
+  return {held,hangs,inside,corner,read,center:[Cx,Cy,Cz],radius:R,amount}
+}
+
+// Contact with the body. Where a breast hangs past its fold, the underside
+// rests on the skin below it instead of sinking in.
+export function restOnBody(p,patch,{hangs,inside,read,amount}){
+  const {growth,sign}=patch,o=[0,0,0]
+  for(let k=0;k<growth.length;k++){
+    const {i,s,y}=growth[k];if(hangs[k]<0||p[i+1]>=hangs[k])continue
+    // Find the body skin straight behind this point.
+    const X=sign*p[i],Y=p[i+1];let u=s,v=y,miss=1
+    for(let n=0;n<8;n++){
+      if(!read(u,v,o)){miss=1;break}
+      const dx=X-o[0],dy=Y-o[1];miss=Math.hypot(dx,dy);u+=dx/COS*.9;v+=dy*.9
+    }
+    const w=smooth(.012,.004,miss)*smooth(0,.006,hangs[k]-Y)*amount
+    if(!w)continue
+    // Eased, so the underside flattens gradually onto the belly.
+    const ease=.006*inside[k]+.0005,above=p[i+2]-o[2]-.0025*inside[k]
+    if(above<ease)p[i+2]+=w*((above<=-ease?0:(above+ease)**2/(4*ease))-above)
+  }
+}
+
+// Contact between the two sides. Whatever has crossed the midline is laid flat
+// against it, and the tissue it displaces swells around the edge of the
+// contact. Each side stays in its own half, so no slider can push them through
+// each other. A side that does not reach the midline is left exactly as it was.
+export function pressMidline(p,patch,form,amount){
+  const {growth,sign}=patch,{held,center:[,cy,cz],radius:R}=form
+  let deep=0
+  for(const {i} of growth)deep=Math.max(deep,MIDLINE-sign*p[i])
+  if(deep<=0)return
+  // The edge of the contact is rounded, more so the harder the press.
+  const soft=Math.min(.005,.5*deep),d=Math.min(deep,.45*R)
+  // Volume of the flattened cap, spread over the skin beside the contact.
+  const swell=amount*Math.min(.13,d*d*(R-d/3)/(R*R*R))
+  for(let k=0;k<growth.length;k++){
+    const i=growth[k].i,u=sign*p[i]-MIDLINE
+    const near=smooth(.95*R,0,u)*(1-held[k])*swell
+    p[i+1]+=near*(p[i+1]-cy);p[i+2]+=near*Math.max(0,p[i+2]-cz)
+    if(u<soft)p[i]=sign*(MIDLINE+(u<=-soft?0:(u+soft)**2/(4*soft)))
+  }
 }

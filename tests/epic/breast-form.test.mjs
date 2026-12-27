@@ -51,3 +51,57 @@ test('A profile on a small chest stays clear of the armpit and the fold',()=>{
   for(const key of ['asian','neutral'])for(const size of [0,20])for(const shapeProfile of [50,100,200,400])
     assert.equal(contacts(shaped(key,{size,shapeProfile})).filter(q=>q.some(chest)).length,0,`${key} size ${size} profile ${shapeProfile}`)
 })
+// Inner surface of the left side: how near it comes to the midline, and the
+// area lying flat against it.
+function meeting(p){
+  let gap=Infinity,area=0
+  for(let k=0;k<t.length;k+=3){
+    const v=[0,1,2].map(e=>3*t[k+e])
+    if(!v.every(i=>a[i]>0&&a[i]<.17&&a[i+1]>1.08&&a[i+1]<1.4&&p[i+2]>.13))continue
+    gap=Math.min(gap,...v.map(i=>p[i]))
+    if(v.every(i=>p[i]<.0025)){const [i,j,l]=v;area+=Math.abs((p[j+1]-p[i+1])*(p[l+2]-p[i+2])-(p[j+2]-p[i+2])*(p[l+1]-p[i+1]))/2}
+  }
+  return {gap,area}
+}
+test('Full cleavage brings both sides together and flattens them',()=>{
+  for(const edit of [{size:86,shapeProfile:183,roundness:100},{size:100},{size:200},{size:300,roundness:100}]){
+    const open=meeting(shaped('asian',edit)),closed=meeting(shaped('asian',{...edit,cleavage:100}))
+    assert.ok(open.area===0,'flat without cleavage '+JSON.stringify(edit))
+    assert.ok(closed.gap<.001&&closed.area>.0001,`${JSON.stringify(edit)} gap ${closed.gap} area ${closed.area}`)
+  }
+})
+test('No stack of inward sliders carries one side past the midline or through itself',()=>{
+  const inward={cleavage:100,spacing:-15,rotation:-100,direction:-100}
+  for(const key of ['asian','neutral'])for(const size of [60,100,300])for(const roundness of [0,100]){
+    const p=shaped(key,{size,roundness,...inward}),label=`${key} ${size} ${roundness}`
+    for(let i=0;i<a.length;i+=3)if(Math.abs(a[i])>.001&&Math.abs(a[i])<.17&&a[i+1]>1.1&&a[i+1]<1.4&&a[i+2]>.08)
+      assert.equal(Math.sign(p[i]),Math.sign(a[i]),label)
+    assert.equal(contacts(p).filter(q=>q.some(chest)).length,0,label)
+  }
+})
+test('A hanging breast rests on the body below it',()=>{
+  for(const key of ['asian','neutral'])for(const size of [60,200,300])
+    assert.equal(contacts(shaped(key,{size,roundness:100,gravity:100})).filter(q=>q.some(chest)).length,0,key+' '+size)
+})
+test('Wide upper slopes meet at the midline above the contact when gathered',()=>{
+  // Width of the opening between the sides, halfway down the groove.
+  const opening=(p,dy)=>{
+    const center=b.contours[2].vertex.map(v=>3*v).find(i=>a[i]>0),y=p[center+1]+dy,cut=[]
+    for(let k=0;k<t.length;k+=3){
+      const hit=[]
+      for(let e=0;e<3;e++){const i=3*t[k+e],j=3*t[k+(e+1)%3];if(Math.abs(a[i])>.17||a[i+2]<.06||(p[i+1]<y)===(p[j+1]<y))continue
+        const w=(y-p[i+1])/(p[j+1]-p[i+1]);hit.push([p[i]+w*(p[j]-p[i]),p[i+2]+w*(p[j+2]-p[i+2])])}
+      if(hit.length===2)cut.push(hit)
+    }
+    const points=cut.flat(),top=Math.max(...points.map(q=>q[1])),floor=points.reduce((m,q)=>Math.abs(q[0])<Math.abs(m[0])?q:m)[1],level=(top+floor)/2
+    // The sides have merged this far forward.
+    if(top-floor<.010)return 0
+    return 2*Math.min(...cut.filter(([m,n])=>(m[1]<level)!==(n[1]<level)).map(([m,n])=>Math.abs(m[0]+(level-m[1])/(n[1]-m[1])*(n[0]-m[0]))))
+  }
+  for(const edit of [{size:150},{size:200,gravity:100},{size:150,roundness:100}])for(const dy of [.030,.045]){
+    assert.ok(opening(shaped('asian',{...edit,cleavage:100}),dy)>.008,'open without width '+JSON.stringify(edit))
+    const wide=opening(shaped('asian',{...edit,cleavage:100,upperWidth:100}),dy)
+    assert.ok(wide<.006,`${JSON.stringify(edit)} at ${dy}: ${(1000*wide).toFixed(1)} mm`)
+  }
+  assert.equal(contacts(shaped('asian',{size:200,upperWidth:100,lower:60,foldSoftness:29,innerSlope:100,lift:9,gravity:100,cleavage:98})).filter(q=>q.some(chest)).length,0)
+})

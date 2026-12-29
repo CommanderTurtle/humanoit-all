@@ -1,0 +1,5 @@
+Package {
+    name: "arms-pilot"
+    src: "."
+    entry: "arms.main"
+}

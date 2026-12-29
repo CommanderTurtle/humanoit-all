@@ -1,0 +1,234 @@
+/// The arm-profile duel: the same synthetic body mask, the same section frames
+/// and the same detail settings on both sides, so `arms-harness.mjs` can call
+/// the shipped `src/epic/refine.js:armSections` and compare positions
+/// float for float against `arms.arm_sections` — serially, and then with the
+/// task pool at every width, where the comparison is against this binary's own
+/// single-threaded run.
+namespace arms;
+
+/// Vertices, the way a fitted body mesh has them.
+const VERTS: u64 = 90000
+/// Joints in the chain plus everything else a character rig carries.
+const JOINTS: u64 = 24
+const MASK: u64 = 4294967295
+
+/// Which joints the shipped code would transform, by name:
+/// `^(lowerarm|upperarm|wrist)_` and ending `_l` / `_r`, minus the two joints
+/// that are the section frames themselves. 0 untouched, 1 left, 2 right.
+priv fn kinds() -> Vec<u64> {
+    let k: Vec<u64> = Vec.with_capacity<u64>(JOINTS)
+    for j: u64 in 0..JOINTS {
+        k.push(match j {
+            7 => 1,
+            9 => 1,
+            10 => 1,
+            13 => 2,
+            15 => 2,
+            16 => 2,
+            _ => 0,
+        })
+    }
+    k
+}
+
+/// `upperarm`, `lowerarm` (the elbow frame) and `hand` (the wrist section's
+/// far end) for both sides, the indices the shipped code looks up by name.
+priv fn chain() -> Vec<u64> {
+    let c: Vec<u64> = Vec.new<u64>()
+    c.push(6); c.push(8); c.push(11)
+    c.push(12); c.push(14); c.push(17)
+    c
+}
+
+/// Rest joint positions, metres, Y-up: arms down at the sides, mirrored.
+priv fn rest_joints() -> Vec<f32> {
+    let j: Vec<f32> = Vec.filled<f32>(JOINTS * 3, 0.0)
+    put(mut j, 0, 0.0, 0.95, 0.0)
+    put(mut j, 1, 0.0, 1.10, 0.0)
+    put(mut j, 2, 0.0, 1.20, 0.0)
+    put(mut j, 3, 0.0, 1.28, 0.0)
+    put(mut j, 4, 0.0, 1.42, 0.01)
+    put(mut j, 5, 0.0, 1.55, 0.02)
+    put(mut j, 6, 0.26, 1.30, 0.0)
+    put(mut j, 7, 0.28, 1.20, 0.0)
+    put(mut j, 8, 0.30, 1.06, 0.01)
+    put(mut j, 9, 0.31, 0.98, 0.01)
+    put(mut j, 10, 0.32, 0.84, 0.02)
+    put(mut j, 11, 0.33, 0.78, 0.02)
+    put(mut j, 12, -0.26, 1.30, 0.0)
+    put(mut j, 13, -0.28, 1.20, 0.0)
+    put(mut j, 14, -0.30, 1.06, 0.01)
+    put(mut j, 15, -0.31, 0.98, 0.01)
+    put(mut j, 16, -0.32, 0.84, 0.02)
+    put(mut j, 17, -0.33, 0.78, 0.02)
+    put(mut j, 18, 0.10, 0.92, 0.0)
+    put(mut j, 19, 0.11, 0.55, 0.0)
+    put(mut j, 20, 0.12, 0.08, 0.02)
+    put(mut j, 21, -0.10, 0.92, 0.0)
+    put(mut j, 22, -0.11, 0.55, 0.0)
+    put(mut j, 23, -0.12, 0.08, 0.02)
+    j
+}
+
+/// The posed skeleton the warp is applied to: the same chain, dropped a little
+/// and rolled forward, as a frame of a walk cycle would have it.
+priv fn posed(base: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled<f32>(JOINTS * 3, 0.0)
+    for j: u64 in 0..JOINTS {
+        let lean: f64 = if j >= 6 && j <= 11 { 0.02 } else if j >= 12 && j <= 17 { -0.015 } else { 0.0 }
+        out[3 * j] = (base[3 * j].to_f64() + lean).to_f32()
+        out[3 * j + 1] = (base[3 * j + 1].to_f64() - 0.01).to_f32()
+        out[3 * j + 2] = (base[3 * j + 2].to_f64() + 0.005).to_f32()
+    }
+    out
+}
+
+/// A body whose arm mask looks like an arm: two thirds of the vertices carry a
+/// side, a twelfth of those clear both anchor gates, and the region weights are
+/// spread so the gain clamp is exercised in both directions.
+struct Body {
+    pos: Vec<f32>,
+    anchor: Vec<f32>,
+    bicep: Vec<f32>,
+    elbow: Vec<f32>,
+    forearm: Vec<f32>,
+    wrist: Vec<f32>,
+}
+
+/// One rest joint, written in place.
+priv fn put(mut j: [f32], g: u64, x: f64, y: f64, z: f64) {
+    j[3 * g] = x.to_f32()
+    j[3 * g + 1] = y.to_f32()
+    j[3 * g + 2] = z.to_f32()
+}
+
+priv fn body(verts: u64) -> Body {
+    let pos: Vec<f32> = Vec.with_capacity<f32>(verts * 3)
+    let anchor: Vec<f32> = Vec.with_capacity<f32>(verts * 3)
+    let bicep: Vec<f32> = Vec.with_capacity<f32>(verts)
+    let elbow: Vec<f32> = Vec.with_capacity<f32>(verts)
+    let forearm: Vec<f32> = Vec.with_capacity<f32>(verts)
+    let wrist: Vec<f32> = Vec.with_capacity<f32>(verts)
+    let seed: u64 = 20261229
+    for v: u64 in 0..verts {
+        let side: f64 = match v % 3 {
+            0 => 1.0,
+            1 => -1.0,
+            _ => 0.0,
+        }
+        seed = (seed * 1103515245 + 12345) & MASK
+        let r1: f64 = seed.to_f64() / 4294967296.0
+        seed = (seed * 1103515245 + 12345) & MASK
+        let r2: f64 = seed.to_f64() / 4294967296.0
+        seed = (seed * 1103515245 + 12345) & MASK
+        let r3: f64 = seed.to_f64() / 4294967296.0
+        seed = (seed * 1103515245 + 12345) & MASK
+        let r4: f64 = seed.to_f64() / 4294967296.0
+        seed = (seed * 1103515245 + 12345) & MASK
+        let r5: f64 = seed.to_f64() / 4294967296.0
+        seed = (seed * 1103515245 + 12345) & MASK
+        let r6: f64 = seed.to_f64() / 4294967296.0
+        anchor.push((side * (0.10 + 0.06 * r1)).to_f32())
+        anchor.push((0.80 + 0.20 * r2).to_f32())
+        anchor.push(0.5f32)
+        pos.push((side * (0.24 + 0.06 * r3)).to_f32())
+        pos.push((1.32 - 0.55 * r4).to_f32())
+        pos.push((0.0 - 0.04 + 0.08 * r5).to_f32())
+        bicep.push((0.35 * r1).to_f32())
+        elbow.push((0.30 * r2).to_f32())
+        forearm.push((0.30 * r3).to_f32())
+        wrist.push((0.25 * r4).to_f32())
+    }
+    Body { pos: pos, anchor: anchor, bicep: bicep, elbow: elbow, forearm: forearm, wrist: wrist }
+}
+
+priv fn copy_into(mut dst: [f32], src: [f32]) {
+    for i: u64 in 0..dst.len() {
+        dst[i] = src[i]
+    }
+}
+
+priv fn differs(want: [f32], got: [f32]) -> u64 {
+    let bad: u64 = 0
+    for i: u64 in 0..want.len() {
+        if want[i] != got[i] {
+            bad += 1
+        }
+    }
+    bad
+}
+
+priv fn first_diff(want: [f32], got: [f32]) -> u64 {
+    for i: u64 in 0..want.len() {
+        if want[i] != got[i] {
+            return i
+        }
+    }
+    want.len()
+}
+
+/// One `armSections` call, timed, from a fresh copy of the mesh every time:
+/// the editor rebuilds from the fitted base on every detail change, so a warp
+/// that compounded across reps would not be measuring the same thing.
+priv fn run(mut body: Body, mut joints: [f32], base: [f32], kinds: [u64], chain: [u64], verts: u64, reps: u64, parts: u64, p0: [f32], j0: [f32]) -> Vec<u64> needs { std.tasks.Tasks } {
+    let times: Vec<u64> = Vec.with_capacity<u64>(reps)
+    for _ in 0..reps {
+        copy_into(mut body.pos.view_of_mut(), p0)
+        copy_into(mut joints, j0)
+        let start = std.perf.now_ns()
+        arm_sections(mut body.pos.view_of_mut(), mut joints, body.anchor.view_of(), body.bicep.view_of(), body.elbow.view_of(), body.forearm.view_of(), body.wrist.view_of(), kinds, base, chain, verts, 30.0, 20.0, 15.0, 0.40, -0.25, true, parts)
+        times.push(std.perf.now_ns() - start)
+    }
+    times.sort()
+    times
+}
+
+/// `./arms-pilot [vertices] [reps] [dump path]`
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let verts: u64 = if args.len() > 0 { std.num.parse_u64(args[0])? } else { VERTS }
+        let reps: u64 = if args.len() > 1 { std.num.parse_u64(args[1])? } else { 31 }
+        let path: str = if args.len() > 2 { args[2] } else { "arms.txt" }
+        let base = rest_joints()
+        let skeleton = posed(base.view_of())
+        let k = kinds()
+        let c = chain()
+        let b = body(verts)
+        let p0 = b.pos.clone()
+        let joints = skeleton.clone()
+        let j0 = skeleton.clone()
+        let want: Vec<f32> = Vec.new<f32>()
+        for parts: u64 in [0u64, 1, 2, 4, 8, 12, 16, 24] {
+            let times = run(mut b, mut joints, base.view_of(), k.view_of(), c.view_of(), verts, reps, parts, p0.view_of(), j0.view_of())
+            let got: Vec<f32> = b.pos.clone()
+            for i: u64 in 0..joints.len() {
+                got.push(joints[i])
+            }
+            if parts == 0 {
+                want = got.clone()
+            }
+            let bad: u64 = if parts == 0 { 0 } else { differs(want.view_of(), got.view_of()) }
+            let first: u64 = if parts == 0 { 0 } else { first_diff(want.view_of(), got.view_of()) }
+            let line = "parts=${parts} median_ns=${times[times.len() / 2]} best_ns=${times[0]} mismatch=${bad} first=${first} want=${std.text.show(want[std.num.min(first, want.len() - 1)])} got=${std.text.show(got[std.num.min(first, got.len() - 1)])}\n"
+            std.sys.Stdio.write_out(line)?
+        }
+        // Count what the warp actually touched, so a gate failure can be told
+        // apart from a kernel that did nothing.
+        let moved: u64 = 0
+        for i: u64 in 0..verts * 3 {
+            if want[i] != p0[i] {
+                moved += 1
+            }
+        }
+        let head = "verts=${verts} reps=${reps} joints=${JOINTS} moved=${moved}\n"
+        std.sys.Stdio.write_out(head)?
+        let out = std.bytes.Bytes.new()
+        out.push_str(head)
+        for i: u64 in 0..want.len() {
+            out.push_str(std.text.show(want[i]))
+            out.push_str("\n")
+        }
+        std.sys.Fs.write(path, out.into_vec())?
+    }
+}

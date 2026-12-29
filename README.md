@@ -76,9 +76,9 @@ npm run build:web
 
 ---
 
-## Blood kernels: ported and measured
+## Blood kernels: three ports, measured
 
-Nothing shipped runs [Blood](https://github.com/anomalyco/blood) yet; the JavaScript in this repository stays the source of truth. Two kernels have been ported and measured, both gated on reproducing the shipped code before any speed is quoted, each table below timed in one minute on a 24-core box with one core on each side unless a row says otherwise. This machine is a desktop, not a benchmark rig: repeat runs move these ratios by ±30%, most of it on the high-thread rows, so read the single-core rows as the reliable part and the threaded rows as what the pool can give when nothing else is running.
+Nothing shipped runs [Blood](https://github.com/anomalyco/blood) yet; the JavaScript in this repository stays the source of truth. Three kernels have been ported and measured - the chest shape rasterizer, the per-frame tissue solver and the whole-body profile warp - each one gated on reproducing the shipped code before any speed is quoted, each table below timed in one minute on a 24-core box with one core on each side unless a row says otherwise. This machine is a desktop, not a benchmark rig: repeat runs move these ratios by ±30%, most of it on the high-thread rows, so read the single-core rows as the reliable part and the threaded rows as what the pool can give when nothing else is running.
 
 ### The shape pass: `formGrid`
 
@@ -99,7 +99,17 @@ Order is part of the result. Handing the parts round-robin chunk ranges balanced
 
 Both patches are synthetic — `n` seeds a parametric chest dome, `tissue-pilot` a parametric cage — so these are kernel ratios, not frame-time claims, and `formGrid` is the cheap setup pass of a shape rebuild either way. The real fitted meshes are not reachable on this machine: `scripts/qa/shape.mjs`, the only Node entry that yields a real character, loads its body from `~/Humanoit/PrivateAssets`, which `npm run setup:local` links and the repository does not carry. On a machine that has them the same qa scripts drive these kernels against a fitted character, and the dump files are the seam to hand them over. What the numbers do say is that the ports are faithful and that the ported language is not the bottleneck — the draw calls and texture uploads around them are, and those stay three.js either way.
 
-The next candidate is `src/epic/refine.js:armSections`: a per-vertex arm-profile warp over the whole body with no dependence between vertices, so unlike the tissue cages it can use every core, and it runs on the same interactive rebuild path as the chest grid.
+### The profile warp: `armSections`
+
+[`experiments/blood-arms/`](experiments/blood-arms/) ports [`src/epic/refine.js`](src/epic/refine.js) — the arm-profile warp that runs on the same interactive rebuild path as the chest grid, over every vertex of the body, gated by the anchor mask and the region weights. [`arms-harness.mjs`](experiments/blood-arms/arms-harness.mjs) calls the shipped `armSections` unmodified on the same synthetic body mask (90,000 vertices, ~11,000 of them actually warped) and compares positions in float32, which is what both sides store them in: **270,072 floats compared, 0 differing, `max_abs_delta=0`** — bit for bit, not approximately. Time per call, medians:
+
+| | JavaScript | Blood, one core | 4 threads | 8 threads | 16 threads | 24 threads |
+|---|---|---|---|---|---|---|
+| ms | 1.20 | 0.80 (1.5×) | 0.22 (5.4×) | 0.13 (9.5×) | 0.09 (14.1×) | 0.08 (16.0×) |
+
+This one answers the 24-core question, and not the way the landing page would suggest. The port's single-core win is only 1.5×, because the kernel is not arithmetic-bound: every call streams about 4.7 MB of anchor, region and vertex data and moves it in 0.80 ms, around 5.9 GB/s, which is roughly what one core of this machine can pull from memory. The language is not the bottleneck here and never was. What the port buys is the ability to fan that stream out at all, which V8 cannot do without `worker_threads` and a copy of every buffer per message: 8 chunks give 9.5×, 24 give 16.0× (best rep 18.8×), and every chunk reproduces the single-threaded warp float for float because no vertex depends on another.
+
+So the three kernels together say the same thing three ways: native code is 1.5–4× faster per core on this box, and threading multiplies that by however much *independent* work the kernel happens to have — about two ways for one character's tissue cages, eight for a dense chest patch, and all twenty-four for a whole-body vertex stream.
 
 ### The animation path: the tissue solver
 
@@ -130,8 +140,11 @@ node wasm-harness.mjs 150 61                                              # the 
 cd ../blood-tissue
 blood build tissue.main -o tissue-pilot && ./tissue-pilot 4 600 tissue.txt
 node tissue-harness.mjs 4 600 tissue.txt                                # JS half + float-for-float gate
+cd ../blood-arms
+blood build arms.main -o arms-pilot && ./arms-pilot 90000 41 arms.txt
+node arms-harness.mjs 90000 41 arms.txt                                 # JS half + bit-for-bit gate
 ```
-Each harness exits non-zero when the port disagrees with the shipped code, or when the dump it is handed was produced for a different problem size, so a green run is the proof rather than a line to read. Passing a fourth argument to either binary prints a per-stage trace of one cell or one particle, which is how a parity difference gets bisected.
+Each harness exits non-zero when the port disagrees with the shipped code, or when the dump it is handed was produced for a different problem size, so a green run is the proof rather than a line to read. A fourth argument to `tissue-pilot` prints a per-stage trace of one particle - placement, integration, solve, contact, finish - which is how a wrong cross product in the shape gradients got found: the two sides agreed until the solve, and disagreed after it.
 
 What it costs to try: `wasm32` builds are single-threaded (`Tasks.width() == 1`), so the browser path caps at the wasm row above; builds need Clang 16+ and `wasm-ld` from `lld`; Blood is pre-alpha (`0.0.26`, no back-compat promise before 1.0); and rendering, shaders and the UI stay JavaScript either way. Blood's own WebAssembly benchmark leaves its speed numbers out until they are measured again, so the figures above are ours on this machine, not an upstream claim.
 

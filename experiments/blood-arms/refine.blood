@@ -1,0 +1,183 @@
+/// The whole-body arm profile warp from `src/epic/refine.js`, ported to flat
+/// buffers. Two section frames per side (upper arm and forearm, taken from the
+/// rest joints), then a per-vertex warp gated by the body anchor mask, with a
+/// second pass over the arm-chain joints. Every vertex is independent of every
+/// other, which is what makes this the kernel that can use all 24 cores: the
+/// chest grid plateaus at 8 and one character's tissue cages reach about 2.
+///
+/// Positions are float32 storage with float64 arithmetic, exactly as the
+/// JavaScript does it: `pos[i] + expr` is evaluated as a double and rounded on
+/// the way back into the `Float32Array`.
+namespace arms;
+
+/// `src/math/mesh.js:smooth`, including its reversed-edge case (`smooth(1.06,
+/// .78, t)`), which is how the taper falls off toward the far end of a segment.
+pub fn smooth(a: f64, b: f64, x: f64) -> f64 {
+    let u: f64 = std.num.max(0.0, std.num.min(1.0, (x - a) / (b - a)))
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// One section frame: the axis between two rest joints and the two axes
+/// perpendicular to it that the profile scales along.
+pub struct Section {
+    px: f64,
+    py: f64,
+    pz: f64,
+    ux: f64,
+    uy: f64,
+    uz: f64,
+    len: f64,
+    ax: f64,
+    ay: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    upper: bool,
+    // Which authored profile the section carries: 0 none, 1 the arm cap, 2 the
+    // wrist and forearm taper. The JavaScript closes over a function; a tag
+    // keeps the same two formulas in one place and stays copyable across
+    // threads.
+    profile: u64,
+    round: bool,
+}
+
+/// `section(start, end, base, upper, profile, round)` in refine.js.
+pub fn section(base: [f32], start: u64, end: u64, upper: bool, profile: u64, round: bool) -> Section {
+    let dx: f64 = base[end].to_f64() - base[start].to_f64()
+    let dy: f64 = base[end + 1].to_f64() - base[start + 1].to_f64()
+    let dz: f64 = base[end + 2].to_f64() - base[start + 2].to_f64()
+    let len: f64 = std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+    let ux: f64 = dx / len
+    let uy: f64 = dy / len
+    let uz: f64 = dz / len
+    let q: f64 = std.f64.sqrt(ux * ux + uy * uy)
+    Section {
+        px: base[start].to_f64(),
+        py: base[start + 1].to_f64(),
+        pz: base[start + 2].to_f64(),
+        ux: ux,
+        uy: uy,
+        uz: uz,
+        len: len,
+        ax: 0.0 - uy / q,
+        ay: ux / q,
+        bx: 0.0 - uz * (ux / q),
+        by: uz * (0.0 - uy / q),
+        bz: ux * (ux / q) - uy * (0.0 - uy / q),
+        upper: upper,
+        profile: profile,
+        round: round,
+    }
+}
+
+/// `armCap*.01*smooth(-.1,.19,t)*smooth(.53,.32,t)`.
+priv fn cap(t: f64, arm_cap: f64) -> f64 {
+    arm_cap * 0.01 * smooth(-0.1, 0.19, t) * smooth(0.53, 0.32, t)
+}
+
+/// The wrist and forearm taper, both ramps added and scaled once.
+priv fn taper(t: f64, wrist: f64, forearm: f64) -> f64 {
+    0.01 * (wrist * smooth(0.71, 0.99, t) * smooth(1.26, 1.02, t) + forearm * smooth(0.19, 0.47, t) * smooth(0.71, 0.49, t))
+}
+
+/// `section(...) -> warp(...)`: mask along the segment, authored profile along
+/// the same parameter, then an anisotropic push in the section's own axes. The
+/// caller passes the vertex's position as read before any warp ran, which is
+/// what the shipped `transform` does by hoisting `x, y, z`.
+pub fn warp(s: Section, mut pos: [f32], i: u64, x: f64, y: f64, z: f64, strength: f64, gain: f64, arm_cap: f64, wrist: f64, forearm: f64) {
+    let vx: f64 = x - s.px
+    let vy: f64 = y - s.py
+    let vz: f64 = z - s.pz
+    let t: f64 = (vx * s.ux + vy * s.uy + vz * s.uz) / s.len
+    let mask: f64 = if s.upper {
+        smooth(-0.19, 0.27, t) * smooth(1.06, 0.78, t)
+    } else {
+        smooth(-0.2, 0.21, t) * smooth(0.98, 0.43, t)
+    }
+    let local: f64 = if s.profile == 1 {
+        cap(t, arm_cap)
+    } else if s.profile == 2 {
+        taper(t, wrist, forearm)
+    } else {
+        0.0
+    }
+    if mask == 0.0 && local == 0.0 {
+        return
+    }
+    let a: f64 = (vx * s.ax + vy * s.ay) * (0.18 * strength * mask + local * gain)
+    let b: f64 = (vx * s.bx + vy * s.by + vz * s.bz) * (0.0 - 0.072 * strength * mask + if s.round { local * gain } else { 0.0 })
+    pos[i] = (pos[i].to_f64() + (a * s.ax + b * s.bx)).to_f32()
+    pos[i + 1] = (pos[i + 1].to_f64() + (a * s.ay + b * s.by)).to_f32()
+    pos[i + 2] = (pos[i + 2].to_f64() + (b * s.bz)).to_f32()
+}
+
+/// The per-vertex half of `armSections` for one side: the same anchor gates,
+/// the same region gain clamp, the same arm-then-forearm order. Vertices are
+/// independent, so the task pool splits this range at any width.
+priv fn warp_side(mut pos: [f32], anchor: [f32], bicep: [f32], elbow: [f32], forearm_r: [f32], wrist_r: [f32], sign: f64, lo: u64, hi: u64, arm: Section, forearm: Section, upper: f64, fore: f64, arm_cap: f64, wrist: f64, forearm_taper: f64) {
+    for v: u64 in lo..hi {
+        // `pos` may be a chunk of the whole buffer, so position indices are
+        // local to it while the anchor and region masks are read globally.
+        let i: u64 = 3 * (v - lo)
+        let g: u64 = 3 * v
+        if anchor[g].to_f64() * sign < 0.138 || anchor[g + 1].to_f64() < 0.901 {
+            continue
+        }
+        let gain: f64 = std.num.min(1.0, bicep[v].to_f64() + elbow[v].to_f64() + forearm_r[v].to_f64() + wrist_r[v].to_f64())
+        if gain <= 0.0 {
+            continue
+        }
+        let x: f64 = pos[i].to_f64()
+        let y: f64 = pos[i + 1].to_f64()
+        let z: f64 = pos[i + 2].to_f64()
+        warp(arm, mut pos, i, x, y, z, upper * gain, gain, arm_cap, wrist, forearm_taper)
+        warp(forearm, mut pos, i, x, y, z, fore * gain, gain, arm_cap, wrist, forearm_taper)
+    }
+}
+
+/// The joint half: the arm-chain joints of one side, in ascending index order,
+/// at full strength. `kinds` marks which joints belong to which side, the way
+/// refine.js reads it off `data.jointNames` (a name matching
+/// `^(lowerarm|upperarm|wrist)_` that is not the elbow or upper-arm frame).
+priv fn warp_joints(mut joints: [f32], kinds: [u64], sign: u64, arm: Section, forearm: Section, upper: f64, fore: f64, arm_cap: f64, wrist: f64, forearm_taper: f64) {
+    for j: u64 in 0..kinds.len() {
+        if kinds[j] != sign {
+            continue
+        }
+        let i: u64 = 3 * j
+        let x: f64 = joints[i].to_f64()
+        let y: f64 = joints[i + 1].to_f64()
+        let z: f64 = joints[i + 2].to_f64()
+        warp(arm, mut joints, i, x, y, z, upper, 1.0, arm_cap, wrist, forearm_taper)
+        warp(forearm, mut joints, i, x, y, z, fore, 1.0, arm_cap, wrist, forearm_taper)
+    }
+}
+
+/// A whole `armSections` call: both sides, vertices then joints, in the shipped
+/// order. `parts` splits the vertex ranges across the pool; 0 means no pool.
+pub fn arm_sections(mut pos: [f32], mut joints_out: [f32], anchor: [f32], bicep: [f32], elbow: [f32], forearm_r: [f32], wrist_r: [f32], kinds: [u64], base: [f32], chain: [u64], verts: u64, arm_cap: f64, wrist_taper: f64, forearm_taper: f64, upper: f64, fore: f64, round: bool, parts: u64) needs { std.tasks.Tasks } {
+    // Section frames from the rest joints: upper arm to elbow, elbow to wrist.
+    let arm_l = section(base, 3 * chain[0], 3 * chain[1], true, if arm_cap != 0.0 { 1 } else { 0 }, false)
+    let fore_l = section(base, 3 * chain[1], 3 * chain[2], false, if wrist_taper != 0.0 || forearm_taper != 0.0 { 2 } else { 0 }, round)
+    let arm_r = section(base, 3 * chain[3], 3 * chain[4], true, if arm_cap != 0.0 { 1 } else { 0 }, false)
+    let fore_r = section(base, 3 * chain[4], 3 * chain[5], false, if wrist_taper != 0.0 || forearm_taper != 0.0 { 2 } else { 0 }, round)
+    if parts == 0 {
+        warp_side(mut pos, anchor, bicep, elbow, forearm_r, wrist_r, 1.0, 0, verts, arm_l, fore_l, upper, fore, arm_cap, wrist_taper, forearm_taper)
+        warp_side(mut pos, anchor, bicep, elbow, forearm_r, wrist_r, -1.0, 0, verts, arm_r, fore_r, upper, fore, arm_cap, wrist_taper, forearm_taper)
+    } else {
+        // Chunks of whole vertices: the task's first float is always a vertex
+        // start, so a chunk's global vertex offset is its index times its
+        // width, and no vertex is ever split across two tasks.
+        let floats: u64 = verts * 3
+        let raw: u64 = (floats + parts - 1) / parts
+        let chunk: u64 = std.num.max(3, ((raw + 2) / 3) * 3)
+        std.tasks.par_for_chunks_mut<f32>(mut pos, chunk, { g: u64, mut part: [f32] => {
+            let lo: u64 = g * (chunk / 3)
+            let hi: u64 = std.num.min(lo + chunk / 3, verts)
+            warp_side(mut part, anchor, bicep, elbow, forearm_r, wrist_r, 1.0, lo, hi, arm_l, fore_l, upper, fore, arm_cap, wrist_taper, forearm_taper)
+            warp_side(mut part, anchor, bicep, elbow, forearm_r, wrist_r, -1.0, lo, hi, arm_r, fore_r, upper, fore, arm_cap, wrist_taper, forearm_taper)
+        } })
+    }
+    warp_joints(mut joints_out, kinds, 1, arm_l, fore_l, upper, fore, arm_cap, wrist_taper, forearm_taper)
+    warp_joints(mut joints_out, kinds, 2, arm_r, fore_r, upper, fore, arm_cap, wrist_taper, forearm_taper)
+}

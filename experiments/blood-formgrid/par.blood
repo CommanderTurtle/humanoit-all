@@ -1,0 +1,270 @@
+/// The threaded half of the experiment: the same chest-form grid, split by
+/// triangle range, one height buffer per part, then a merge. The merge walks the
+/// parts in ascending triangle order and replaces only when the next part's
+/// *unrounded* height beats the stored (rounded) height of the current winner —
+/// the exact test the serial scan in `main.blood` applies — so the threaded
+/// result is bit-identical to the reference the JavaScript duel gates against.
+namespace formgrid;
+
+
+/// One part's scratch: the stored height, the unrounded height behind it, the
+/// winning triangle with its barycentrics, and this part's counters.
+struct Part {
+    top: Vec<f32>,
+    raw: Vec<f64>,
+    data: Vec<f32>,
+    accepted: u64,
+    tested: u64,
+}
+
+priv fn new_part() -> Part {
+    Part {
+        top: Vec.filled<f32>(CELLS, -std.f32.INFINITY),
+        raw: Vec.filled<f64>(CELLS, 0.0),
+        // The triangle slot carries the "no hit" sentinel the merge tests on.
+        data: Vec.filled<f32>(CELLS * 3, -1.0),
+        accepted: 0,
+        tested: 0,
+    }
+}
+
+/// Clear one part between builds without giving its buffers back.
+priv fn reset(mut p: Part) {
+    for o: u64 in 0..CELLS {
+        p.top[o] = -std.f32.INFINITY
+        p.raw[o] = 0.0
+        p.data[o * 3] = -1.0
+    }
+    p.accepted = 0
+    p.tested = 0
+}
+
+/// The rasterizer from breast-form.js over the triangles `t[lo..hi]`, into this
+/// part's own buffers. Same tangent frame, same cell walk, same strict `>`.
+priv fn raster(a: [f32], t: [i32], center: u64, sign: f64, lo: u64, hi: u64, mut p: Part) {
+    let cx: f64 = sign * a[center].to_f64()
+    let cy: f64 = a[center + 1].to_f64()
+    let cz: f64 = a[center + 2].to_f64()
+    for k3: u64 in lo / 3..hi / 3 {
+        let k: u64 = k3 * 3
+        let i0: u64 = 3 * t[k].to_u64()
+        let i1: u64 = 3 * t[k + 1].to_u64()
+        let i2: u64 = 3 * t[k + 2].to_u64()
+        // The rasterizer works in the chest's tangent frame, tilted about 29°.
+        let r0x: f64 = sign * a[i0].to_f64() - cx
+        let r0z: f64 = a[i0 + 2].to_f64() - cz
+        let r1x: f64 = sign * a[i1].to_f64() - cx
+        let r1z: f64 = a[i1 + 2].to_f64() - cz
+        let r2x: f64 = sign * a[i2].to_f64() - cx
+        let r2z: f64 = a[i2 + 2].to_f64() - cz
+        let ax: f64 = COS * r0x - SIN * r0z
+        let ay: f64 = a[i0 + 1].to_f64() - cy
+        let az: f64 = SIN * r0x + COS * r0z
+        let aw: f64 = sign * a[i0].to_f64()
+        let bx: f64 = COS * r1x - SIN * r1z
+        let by: f64 = a[i1 + 1].to_f64() - cy
+        let bz: f64 = SIN * r1x + COS * r1z
+        let cxv: f64 = COS * r2x - SIN * r2z
+        let cyv: f64 = a[i2 + 1].to_f64() - cy
+        let czv: f64 = SIN * r2x + COS * r2z
+        // Only skin between the collarbone and the fold takes the form.
+        if aw > 0.2 || aw < -0.05 || az < -0.16 { continue }
+        p.accepted += 1
+        let s0: f64 = std.num.min(std.num.min(ax, bx), cxv)
+        let s1: f64 = std.num.max(std.num.max(ax, bx), cxv)
+        let y0: f64 = std.num.min(std.num.min(ay, by), cyv)
+        let y1: f64 = std.num.max(std.num.max(ay, by), cyv)
+        if s1 < S0 || s0 > S1 || y1 < Y0 || y0 > Y1 { continue }
+        let det: f64 = (bx - ax) * (cyv - ay) - (cxv - ax) * (by - ay)
+        if std.f64.abs(det) < 1e-12 || sign * det <= 0.0 { continue }
+        let jlo: u64 = std.num.clamp(std.f64.ceil((y0 - Y0) / STEP).to_i64(), 0, (NY - 1).to_i64()).to_u64()
+        let jhi: u64 = std.num.clamp(std.f64.floor((y1 - Y0) / STEP).to_i64(), 0, (NY - 1).to_i64()).to_u64()
+        let ilo: u64 = std.num.clamp(std.f64.ceil((s0 - S0) / STEP).to_i64(), 0, (NS - 1).to_i64()).to_u64()
+        let ihi: u64 = std.num.clamp(std.f64.floor((s1 - S0) / STEP).to_i64(), 0, (NS - 1).to_i64()).to_u64()
+        for j: u64 in jlo..=jhi {
+            for i: u64 in ilo..=ihi {
+                let s: f64 = S0 + i.to_f64() * STEP - ax
+                let y: f64 = Y0 + j.to_f64() * STEP - ay
+                let u: f64 = (s * (cyv - ay) - (cxv - ax) * y) / det
+                let v: f64 = ((bx - ax) * y - s * (by - ay)) / det
+                p.tested += 1
+                if u < -1e-5 || v < -1e-5 || u + v > 1.00001 { continue }
+                let h: f64 = az + u * (bz - az) + v * (czv - az)
+                let o: u64 = j * NS + i
+                if h > p.top[o].to_f64() {
+                    p.top[o] = h.to_f32()
+                    p.raw[o] = h
+                    p.data[o * 3] = k.to_f32()
+                    p.data[o * 3 + 1] = u.to_f32()
+                    p.data[o * 3 + 2] = v.to_f32()
+                }
+            }
+        }
+    }
+}
+
+/// Merge in ascending triangle order, replacing only when the next part's
+/// unrounded height beats the stored height, which is the serial rule.
+priv fn merge(a: [f32], t: [i32], sign: f64, parts: [Part], count: u64) -> Grid {
+    let tri: Vec<i32> = Vec.filled<i32>(CELLS, -1)
+    let bary: Vec<f32> = Vec.filled<f32>(CELLS * 2, 0.0)
+    let accepted: u64 = 0
+    let tested: u64 = 0
+    for o: u64 in 0..CELLS {
+        let win: f32 = -std.f32.INFINITY
+        for g: u64 in 0..count {
+            if parts[g].data[o * 3] < 0.0 { continue }
+            if parts[g].raw[o] > win.to_f64() {
+                win = parts[g].top[o]
+                tri[o] = parts[g].data[o * 3].to_i32()
+                bary[2 * o] = parts[g].data[o * 3 + 1]
+                bary[2 * o + 1] = parts[g].data[o * 3 + 2]
+            }
+        }
+    }
+    for g: u64 in 0..count {
+        accepted += parts[g].accepted
+        tested += parts[g].tested
+    }
+    Grid { tri, bary, mid: midline(a, t, sign, tri.view_of(), bary.view_of()), accepted, tested }
+}
+
+/// `parts` triangle ranges at once, allocating fresh scratch every build, which
+/// is what the shipped JavaScript does with its typed arrays per rebuild.
+pub fn form_grid_parts(a: [f32], t: [i32], center: u64, sign: f64, parts: u64) -> Grid needs { std.tasks.Tasks } {
+    let scratch: Vec<Part> = []
+    for _ in 0..parts { scratch.push(new_part()) }
+    build_into(a, t, center, sign, parts, mut scratch.view_of_mut())
+    merge(a, t, sign, scratch.view_of(), parts)
+}
+
+/// One build over `parts` live buffers. The buffers stay owned by the caller, so
+/// a rebuild costs the scan and nothing else.
+priv fn build_into(a: [f32], t: [i32], center: u64, sign: f64, parts: u64, mut scratch: [Part]) needs { std.tasks.Tasks } {
+    // One contiguous triangle range per part. The order matters as much as the
+    // split: the merge resolves equal heights by part order, which is exactly
+    // the first-wins rule the serial scan applies, so the result is reproducible.
+    let per: u64 = (t.len() / 3 + parts - 1) / parts
+    std.tasks.par_for_chunks_mut<Part>(mut scratch, 1, { g: u64, mut part: [Part] => {
+        let lo: u64 = std.num.min(g * per * 3, t.len())
+        let hi: u64 = std.num.min((g + 1) * per * 3, t.len())
+        for p in mut part {
+            reset(mut p)
+            raster(a, t, center, sign, lo, hi, mut p)
+        }
+    } })
+}
+
+/// Timed with the scratch kept warm between rebuilds: the shape a native
+/// sidecar would run in, where the buffers are allocated once at startup.
+priv fn build_warm(a: [f32], t: [i32], center: u64, parts: u64, reps: u64) -> Run needs { std.tasks.Tasks } {
+    let scratch: Vec<Part> = []
+    for _ in 0..parts { scratch.push(new_part()) }
+    for _ in 0..3 {
+        build_into(a, t, center, 1.0, parts, mut scratch.view_of_mut())
+        let warm = merge(a, t, 1.0, scratch.view_of(), parts)
+        assert warm.tri.len() == CELLS
+    }
+    let times: Vec<u64> = Vec.with_capacity<u64>(reps)
+    let last = merge(a, t, 1.0, scratch.view_of(), parts)
+    let keep: u64 = last.tri[CELLS - 1].to_u64() + last.bary[CELLS * 2 - 1].to_bits().to_u64()
+    for _ in 0..reps {
+        let start = std.perf.now_ns()
+        build_into(a, t, center, 1.0, parts, mut scratch.view_of_mut())
+        last = merge(a, t, 1.0, scratch.view_of(), parts)
+        keep = keep + last.tri[CELLS - 1].to_u64() + last.bary[CELLS * 2 - 1].to_bits().to_u64()
+        times.push(std.perf.now_ns() - start)
+    }
+    times.sort()
+    Run { best: times[0], median: times[reps / 2], got: last, keep }
+}
+
+struct Run {
+    best: u64,
+    median: u64,
+    got: Grid,
+    keep: u64,
+}
+
+/// Timed with fresh scratch per rebuild, so the number carries the same
+/// allocation the JavaScript carries.
+priv fn build_cold(a: [f32], t: [i32], center: u64, parts: u64, reps: u64) -> Run needs { std.tasks.Tasks } {
+    for _ in 0..3 {
+        let warm = form_grid_parts(a, t, center, 1.0, parts)
+        assert warm.tri.len() == CELLS
+    }
+    let times: Vec<u64> = Vec.with_capacity<u64>(reps)
+    let last = form_grid_parts(a, t, center, 1.0, parts)
+    let keep: u64 = last.tri[CELLS - 1].to_u64() + last.bary[CELLS * 2 - 1].to_bits().to_u64()
+    for _ in 0..reps {
+        let start = std.perf.now_ns()
+        last = form_grid_parts(a, t, center, 1.0, parts)
+        keep = keep + last.tri[CELLS - 1].to_u64() + last.bary[CELLS * 2 - 1].to_bits().to_u64()
+        times.push(std.perf.now_ns() - start)
+    }
+    times.sort()
+    Run { best: times[0], median: times[reps / 2], got: last, keep }
+}
+
+/// How many cells of the grid the reference and a threaded run disagree on.
+priv fn mismatch(want: Grid, got: Grid) -> u64 {
+    let bad: u64 = 0
+    for o: u64 in 0..CELLS {
+        if want.tri[o] != got.tri[o] { bad += 1 }
+        if want.bary[2 * o] != got.bary[2 * o] || want.bary[2 * o + 1] != got.bary[2 * o + 1] { bad += 1 }
+    }
+    for j: u64 in 0..NY {
+        if want.mid[j] != got.mid[j] { bad += 1 }
+    }
+    bad
+}
+
+/// `./pilot-par [n] [reps]` — one warm pool, every part count measured two ways
+/// (fresh scratch, then reused scratch) against the serial reference
+/// (`form_grid`, the port `pilot-harness.mjs` gates against `formGrid`).
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let n: u64 = if args.len() > 0 { std.num.parse_u64(args[0])? } else { 300 }
+        let reps: u64 = if args.len() > 1 { std.num.parse_u64(args[1])? } else { 31 }
+        let patch = dome(n, 0.30, 0.30 - 0.14)
+        let anchor: [f32] = patch.bary
+        let triangles: [i32] = patch.tri
+        let center: u64 = 3 * ((n / 2) * (n + 1) + n / 2)
+        // The reference kernel is the one gated cell for cell against the shipped
+        // JavaScript (`pilot-harness.mjs`), so matching it is the whole bar.
+        let want = form_grid(anchor, triangles, center, 1.0)
+        serial_run(n, anchor, triangles, center, reps, "grid.txt")?
+        let head = "n=${n} reps=${reps} tris=${n * n * 2} accepted=${want.accepted} pool_width=${std.tasks.Tasks.width()}\n"
+        std.sys.Stdio.write_out(head)?
+        for parts: u64 in [1u64, 2, 4, 8, 12, 16, 24] {
+            let cold = build_cold(anchor, triangles, center, parts, reps)
+            let warm = build_warm(anchor, triangles, center, parts, reps)
+            let line = "parts=${parts} cold_median_ns=${cold.median} cold_best_ns=${cold.best} warm_median_ns=${warm.median} warm_best_ns=${warm.best} mismatch=${mismatch(want, warm.got)} cells=${warm.got.accepted} tested=${warm.got.tested}\n"
+            std.sys.Stdio.write_out(line)?
+        }
+        let solo = timed_nopool(anchor, triangles, center, reps)
+        let done = "parts=0 median_ns=${solo} note=no_task_pool\n"
+        std.sys.Stdio.write_out(done)?
+    }
+}
+
+/// The reference kernel timed the same way, with no task service at all.
+priv fn timed_nopool(a: [f32], t: [i32], center: u64, reps: u64) -> u64 {
+    for _ in 0..3 {
+        let warm = form_grid(a, t, center, 1.0)
+        assert warm.tri.len() == CELLS
+    }
+    let times: Vec<u64> = Vec.with_capacity<u64>(reps)
+    let last = form_grid(a, t, center, 1.0)
+    let keep: u64 = last.tri[CELLS - 1].to_u64() + last.bary[CELLS * 2 - 1].to_bits().to_u64()
+    for _ in 0..reps {
+        let start = std.perf.now_ns()
+        last = form_grid(a, t, center, 1.0)
+        keep = keep + last.tri[CELLS - 1].to_u64() + last.bary[CELLS * 2 - 1].to_bits().to_u64()
+        times.push(std.perf.now_ns() - start)
+    }
+    times.sort()
+    assert keep > 0
+    times[reps / 2]
+}

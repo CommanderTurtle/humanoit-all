@@ -1,0 +1,25 @@
+/// The `wasm32-unknown-unknown` half of the duel: the same kernel, no host
+/// imports and no buffer across the ABI, so a JS engine times exactly the loop a
+/// browser would run (`wasm-harness.mjs`).
+namespace formgrid;
+
+/// Entry anchor for `blood build formgrid.root --target wasm32-unknown-unknown`.
+pub fn root() -> u64 { 0x424c4431 }
+
+/// Build a `dome(n)` chest patch and run `form_grid` `reps` times, folding the
+/// last cell's triangle into the answer so no iteration can be dropped. The
+/// harness takes the slope between two rep counts to cancel the patch build.
+@export("grid_best")
+pub fn grid_best(n: u32, reps: u32) -> u64 {
+    let side: u64 = n.to_u64()
+    let patch = dome(side, 0.30, 0.30 - 0.14)
+    let anchor: [f32] = patch.bary
+    let triangles: [i32] = patch.tri
+    let center: u64 = 3 * ((side / 2) * (side + 1) + side / 2)
+    let keep: u64 = 0
+    for _ in 0..reps.to_u64() {
+        let grid = form_grid(anchor, triangles, center, 1.0)
+        keep = keep + (grid.tri[grid.tri.len() - 1].to_u64() + 1000000000)
+    }
+    keep
+}

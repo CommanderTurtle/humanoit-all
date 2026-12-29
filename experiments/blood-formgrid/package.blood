@@ -1,0 +1,6 @@
+Package {
+    name: "formgrid-pilot"
+    src: "."
+    entry: "formgrid.main"
+    ffi: Ffi { symbols: ["grid_best"] }
+}

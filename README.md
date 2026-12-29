@@ -76,13 +76,38 @@ npm run build:web
 
 ---
 
-## Possible future direction: Blood kernels
+## Blood kernels: ported and measured
 
-Nothing is ported yet; the JavaScript in this repository stays the source of truth. [Blood](https://github.com/anomalyco/blood) is a young compiled language that builds native code and WebAssembly, and one geometry kernel was trialled against it: the chest tangent-plane rasterizer `formGrid` in [`src/epic/breast-form.js`](src/epic/breast-form.js). A Blood port produces the same grid as this code cell for cell (every filled cell, its winning triangle and its barycentrics, to f32 rounding) while taking **2.1× to 2.3× less time as a `wasm32` module in V8** and **2.8× to 3.6× less as a native build**, over patches of 12,800 to 180,000 triangles.
+Nothing shipped runs [Blood](https://github.com/anomalyco/blood) yet; the JavaScript in this repository stays the source of truth. One geometry kernel has been ported and measured: the chest tangent-plane rasterizer `formGrid` in [`src/epic/breast-form.js`](src/epic/breast-form.js), as a loop-for-loop port plus a threaded split of the same kernel. Both live in this repository at [`experiments/blood-formgrid/`](experiments/blood-formgrid/). Every number below is gated on the port producing the same grid as the JavaScript — same filled cells, same winning triangle per cell, same barycentrics to float32 rounding (`differing_tri=0`) — measured in the same minute on a 24-core box, one core on each side unless the row says otherwise:
 
-The duel lives in a sibling checkout, `blood-pilot/` (kept out of this repository): `blood build formgrid.main -o pilot && ./pilot 150 101 grid.txt`, then `node pilot-harness.mjs 150 101 grid.txt` for the JavaScript half and the correctness gate, and `node wasm-harness.mjs 150` for the module V8 would run. Before this earns a place in the editor, profile a real character rebuild — that kernel is the cheap setup pass, not the cost of a slider drag.
+| rebuild | `n=150` (45k tris, editor mesh) | `n=300` (180k tris) |
+|---|---|---|
+| JavaScript (V8) | 1.67 ms | 5.27 ms |
+| Blood `wasm32` in V8, one core | 0.79 ms (2.1×) | 1.89 ms (2.8×) |
+| Blood native, one core | 0.44 ms (3.8×) | 1.54 ms (3.4×) |
+| Blood native, 4 threads | 0.20 ms (8.4×) | 0.52 ms (10.1×) |
+| Blood native, 8 threads | 0.23 ms (7.3×) | 0.39 ms (13.5×) |
+| Blood native, 24 threads | 0.34 ms (4.9×) | 0.55 ms (9.6×) |
 
-What it costs to try: `wasm32` builds are single-threaded (`Tasks.width() == 1`), builds need Clang 16+ and `wasm-ld` from `lld`, Blood is pre-alpha (`0.0.26`, no back-compat promise before 1.0), and rendering, shaders and the UI stay JavaScript either way. Blood's own WebAssembly benchmark leaves its speed numbers out until they are measured again, so the figures above are ours on this machine, not an upstream claim.
+Threading buys about 2.2× at editor size and 4.0× on the dense patch on top of the native port, then flattens and turns negative past ~8 threads: this kernel's useful work is ~6k cell writes, the rest is per-triangle reject tests that a contiguous index range splits unevenly, and every part adds `O(cells)` to the reset and merge. So the fair expectation for a threaded sidecar is single-digit multiples here, with the big number reserved for kernels whose work scales with the whole body — see the note on the tissue solver below. Re-running the gate at any part count costs nothing: `mismatch=0` is printed per row.
+
+Order is part of the result. Handing the parts round-robin chunk ranges balanced the load better but reordered the scan inside a part, which flips which of two near-equal-height triangles owns a cell (83 cells of 4,080 at `n=300`, heights equal below float32 rounding). The merge is bit-exact only while each part owns one contiguous triangle range, so the shipped split is the contiguous one.
+
+Reproduce it (`blood` 0.0.26, Clang 16+, `wasm-ld` from `lld`); binaries, `grid.wasm` and `grid.txt` are generated, not checked in:
+
+```sh
+cd experiments/blood-formgrid
+export PATH="$HOME/.blood/bin:$PATH"
+blood build formgrid.main -o pilot-par && ./pilot-par 150 41 grid.txt   # reference grid + thread table
+node pilot-harness.mjs 150 41 grid.txt                                  # JS half + cell-for-cell gate
+blood build --target wasm32 wasm.blood -o grid.wasm && node wasm-harness.mjs 150 61
+```
+
+The grid the two sides argue over is synthetic (`n` seeds a parametric chest patch), so these are kernel ratios, not frame-time claims: `formGrid` is the cheap setup pass of a shape rebuild, and before any of this earns a place in the editor a real character rebuild has to be profiled end to end. What the numbers do say is that the port itself is faithful and that the ported language is not the bottleneck — the draw calls and texture uploads around it are, and those stay three.js either way.
+
+The kernel that actually costs frame time is the animation path: `src/epic/tissue.js` (a 91-line tetrahedral XPBD solver, run per frame per body cage through `src/epic/soft-body.js`) manipulates three.js `Vector3` objects per particle per pass, which is both the GC pressure and the serialisation in a frame loop. Cages are independent of each other, so it fans out far better than the chest patch does — that is the next port, and it needs a flat-array particle pool first.
+
+What it costs to try: `wasm32` builds are single-threaded (`Tasks.width() == 1`), so the browser path caps at the wasm row above; builds need Clang 16+ and `wasm-ld` from `lld`; Blood is pre-alpha (`0.0.26`, no back-compat promise before 1.0); and rendering, shaders and the UI stay JavaScript either way. Blood's own WebAssembly benchmark leaves its speed numbers out until they are measured again, so the figures above are ours on this machine, not an upstream claim.
 
 ---
 

@@ -1,0 +1,12 @@
+// The Blood side: three gated ports and the compute engine that answers them
+// (README "Blood kernels", docs/compute-native.md). The experiments/ members
+// stay standalone-checkoutable; the workspace only lets compute/ depend on
+// their kernels as libraries instead of copying them.
+Workspace {
+    members: ["compute", "experiments/blood-formgrid", "experiments/blood-tissue", "experiments/blood-arms"]
+    grants: [
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+    ]
+}

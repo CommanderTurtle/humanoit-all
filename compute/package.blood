@@ -1,0 +1,14 @@
+Package {
+    name: "humanoit-compute"
+    src: "."
+    entry: "compute.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        // The gated ports: the same code the experiments/ harnesses compare
+        // against the shipped JavaScript, answered here over HTTP.
+        Dep { name: "formgrid-pilot", source: .Path { path: "../experiments/blood-formgrid" }, caps: [] }
+        Dep { name: "arms-pilot", source: .Path { path: "../experiments/blood-arms" }, caps: [] }
+        Dep { name: "tissue-pilot", source: .Path { path: "../experiments/blood-tissue" }, caps: [] }
+    ]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}

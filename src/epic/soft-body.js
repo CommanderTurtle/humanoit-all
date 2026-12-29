@@ -1,6 +1,7 @@
 import {Quaternion,Vector3} from 'three'
 import {contact} from '../math/mesh.js'
 import {tissue} from './tissue.js'
+import {nativeTissueFrame} from '../compute/native.js'
 
 const vec=()=>new Vector3()
 const N=8,L=N+1
@@ -217,25 +218,93 @@ export function cageMotion(body,rest,cages,joint){
   const root=vec().fromArray(rest.joints,3*driver)
   const system=pair(cages),sim=system.sims,lastQ=new Quaternion(),lastT=vec()
   const q=new Quaternion(),t=vec(),rotation=new Quaternion(),translation=vec()
-  let last,dir
+  let last,dir,adoptedFrame=false
+  // The Blood engine on this computer can integrate the frames instead of
+  // this tab (docs/compute-native.md). Every apply ships the substeps it just
+  // interpolated together with the solver's own state; the answer is that
+  // state one frame on, and adopting it skips the JavaScript integration for
+  // the frame it describes. One answer in flight at a time, and an answer
+  // that misses its frame is dropped, so the worst the engine can do is not
+  // help: seeks, pauses, a dead engine and node tests all stay on the
+  // JavaScript path. Only the page streams; tests and servers integrate here.
+  const streaming=typeof window!=='undefined'&&globalThis.HUMANOIT_COMPUTE_NATIVE!=='off'
+  let flight=null,nativeOff=false
+  function packState(){
+    const cells=cages.length*sim[0].nodes.length*3
+    const positions=new Float64Array(cells),velocities=new Float64Array(cells),goals=[]
+    sim.forEach((s,c)=>{
+      const base=c*sim[0].nodes.length*3
+      s.nodes.forEach((p,i)=>{
+        const j=base+3*i
+        positions[j]=p.pos.x;positions[j+1]=p.pos.y;positions[j+2]=p.pos.z
+        velocities[j]=p.velocity.x;velocities[j+1]=p.velocity.y;velocities[j+2]=p.velocity.z
+      })
+      const goal=new Float64Array(s.nodes.length*3)
+      s.goal.forEach((v,i)=>{goal[3*i]=v.x;goal[3*i+1]=v.y;goal[3*i+2]=v.z})
+      goals.push(goal)
+    })
+    return {positions,velocities,goals}
+  }
+  function adopt(answer,final){
+    sim.forEach((s,c)=>{
+      const cage=cages[c],base=c*sim[0].nodes.length*3
+      s.nodes.forEach((p,i)=>{
+        const j=base+3*i,g=s.goal[i]
+        g.copy(cage.rest[i]).applyQuaternion(final.rotation).add(final.translation)
+        if(i<L)p.pos.copy(g)
+        else{
+          p.pos.set(answer.positions[j],answer.positions[j+1],answer.positions[j+2])
+          p.velocity.set(answer.velocities[j],answer.velocities[j+1],answer.velocities[j+2])
+        }
+      })
+    })
+  }
+  function nativeSend(substeps,step,settle,final,at){
+    if(nativeOff)return
+    const slot={answer:null,final,at} // `at` is the pose-and-time the answer
+    flight=slot                       // describes, so adopting it can put
+    nativeTissueFrame(cages,packState(),substeps,step,settle)// last/lastQ/lastT back on state-time
+      .then(a=>{if(a)slot.answer=a;else if(flight===slot)nativeOff=true})
+      .catch(()=>{if(flight===slot)nativeOff=true})
+  }
   function apply(frame,time=0,seek=false){
     q.fromArray(frame.rotations,4*driver).normalize().multiply(bind)
     t.copy(root).applyQuaternion(q).negate().add(translation.fromArray(frame.joints,3*driver))
     const elapsed=time-last,dt=Math.abs(elapsed)
+    adoptedFrame=false
     if(last===undefined||seek||dt>.15||t.distanceTo(lastT)>.45||q.angleTo(lastQ)>.65||dir&&dir*elapsed<0){
       system.reset(q,t)
       dir=0
+      flight=null
+      if(streaming)nativeSend([{rotation:q.clone(),translation:t.clone()}],0,true,
+        {rotation:q.clone(),translation:t.clone()},{time,q:q.clone(),t:t.clone()})
     }else if(dt>1e-6){
       dir=Math.sign(elapsed)
-      const count=Math.max(1,Math.ceil(dt*180-1e-6))
-      for(let j=1;j<=count;j++){
-        rotation.slerpQuaternions(lastQ,q,j/count)
-        translation.lerpVectors(lastT,t,j/count)
-        system.step(dt/count,rotation,translation)
+      // The invariant the fallback and the stream share: last/lastQ/lastT
+      // always name the pose the solver state belongs to. An adopted answer
+      // re-anchors them to the pose its request started from plus the frame
+      // it integrated (recorded as `at`); then the substeps below - for the
+      // request, and for JavaScript when the answer was too late - start
+      // from state-time and cover the whole gap, never a skipped segment.
+      if(streaming&&flight){
+        const arrived=flight
+        flight=null
+        if(arrived.answer){
+          adopt(arrived.answer,arrived.final)
+          last=arrived.at.time;lastQ.copy(arrived.at.q);lastT.copy(arrived.at.t)
+          adoptedFrame=true
+        } // else: the answer is late; the JavaScript path below integrates.
       }
+      const follow=Math.abs(time-last),count=Math.max(1,Math.ceil(follow*180-1e-6)),substeps=[]
+      for(let j=1;j<=count;j++)substeps.push({
+        rotation:new Quaternion().slerpQuaternions(lastQ,q,j/count),
+        translation:new Vector3().lerpVectors(lastT,t,j/count),
+      })
+      if(!adoptedFrame)for(const {rotation:r,translation:v} of substeps)system.step(follow/count,r,v)
+      if(streaming)nativeSend(substeps,follow/count,false,substeps[count-1],{time,q:q.clone(),t:t.clone()})
     }
     for(let i=0;i<cages.length;i++)transfer(cages[i],frame.positions,sim[i].offsets(),q,t,false)
-    last=time;lastQ.copy(q);lastT.copy(t)
+    if(!adoptedFrame){last=time;lastQ.copy(q);lastT.copy(t)}
   }
   // A contact track can restore the state immediately before a sample.
   // old is scratch, overwritten at the start of each integration step.
@@ -248,8 +317,9 @@ export function cageMotion(body,rest,cages,joint){
     return data
   }
   function restore(data){
-    if(!data){last=undefined;return}
+    if(!data){last=undefined;flight=null;return}
     last=data[0];dir=data[1];lastQ.fromArray(data,2)
+    flight=null // the restored state is older than anything still in flight
     vectors.forEach((v,i)=>v.fromArray(data,6+3*i))
   }
   return {apply,snapshot,restore,stats:()=>sim.map(s=>s.stats())}

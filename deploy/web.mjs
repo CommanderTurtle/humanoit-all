@@ -36,6 +36,10 @@ export function webServer(download,coffeeOptions,usageOptions,previous){
         req.url=req.url.slice('/motion-prompt'.length)
         return await download.motion(req,res)
       }
+      if(req.url.startsWith('/compute/')&&download?.compute){
+        req.url=req.url.slice('/compute'.length)
+        return await download.compute(req,res)
+      }
       if(!['GET','HEAD'].includes(req.method))return res.writeHead(405,{Allow:'GET, HEAD'}).end()
       const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname)
       const key=path==='/'?'index.html':path==='/editor'?'editor.html':path.slice(1)

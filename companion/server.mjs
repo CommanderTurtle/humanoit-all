@@ -29,7 +29,11 @@ const routes=new Map([
   ['/api/humanoit/wizard/poll',['POST']],
   ['/api/humanoit/keys',['GET','POST']],
   ['/motion-prompt/status',['GET']],
-  ['/motion-prompt/motions',['POST']]
+  ['/motion-prompt/motions',['POST']],
+  ['/compute/status',['GET']],
+  ['/compute/grid',['POST']],
+  ['/compute/arms',['POST']],
+  ['/compute/tissue',['POST']]
 ])
 // Offered only when this computer's owner configured a Projects folder.
 export const projectRoutes=new Map([

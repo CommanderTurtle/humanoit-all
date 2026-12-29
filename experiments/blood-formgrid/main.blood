@@ -21,9 +21,10 @@ const CELLS: u64 = NS * NY
 /// The neutral skin as a regular grid over the chest tangent plane. Every cell
 /// keeps its triangle, so the same material point can be read on any body.
 pub struct Grid {
-    tri: Vec<i32>,
-    bary: Vec<f32>,
-    mid: Vec<f32>,
+    // Read by the compute engine (compute/) when it answers a rebuild.
+    pub tri: Vec<i32>,
+    pub bary: Vec<f32>,
+    pub mid: Vec<f32>,
     accepted: u64,
     tested: u64,
 }

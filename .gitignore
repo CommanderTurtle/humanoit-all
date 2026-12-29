@@ -143,6 +143,7 @@ leg-widths.json
 !/public/thumbs/momentum-statuesque.jpg
 
 # Locally installed character pack and native research outputs
+/compute/compute-server
 /public/dna/
 /public/epic/
 /public/head/

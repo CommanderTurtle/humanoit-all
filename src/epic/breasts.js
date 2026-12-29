@@ -3,6 +3,7 @@ import {ageBody} from '../character/age.js'
 import {settleBreasts} from './breast-physics.js'
 import {formAmount,formSliders,mix,keepSide,pressMidline,restOnBody,shapeForm} from './breast-form.js'
 import {clamp,contact,smooth,topology} from '../math/mesh.js'
+import {warmFormGrid} from '../compute/native.js'
 
 export const breastControls=[
   ['size','Size',-30,300,'%','Grow around the existing centers. Spacing stays fixed.'],
@@ -184,6 +185,11 @@ function patches(data){
   result.sternum=sternum
   result.sternumRelax=sternumRelax
   cache.set(data,result)
+  // The tangent-plane grid depends only on the fitted mesh, so the Blood
+  // engine can rasterise it while the page does the rest of the load. The
+  // synchronous builder in breast-form.js fills the same field if the engine
+  // is not running; whichever answers first keeps the patch.
+  for(const patch of result)warmFormGrid(data,patch)
   return result
 }
 

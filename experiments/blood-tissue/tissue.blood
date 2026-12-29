@@ -23,10 +23,12 @@ pub const FIXED: u64 = 9
 /// loop from allocating, and it is also why the results are reproducible.
 pub struct Solver {
     rest: Vec<f64>,
-    pos: Vec<f64>,
+    // Read and written by the compute engine (compute/), which hands particle
+    // state to and from the page frame by frame; the solver owns the rest.
+    pub pos: Vec<f64>,
     old: Vec<f64>,
-    vel: Vec<f64>,
-    inv: Vec<f64>,
+    pub vel: Vec<f64>,
+    pub inv: Vec<f64>,
     ids: Vec<u64>,
     grad: Vec<f64>,
     volume: Vec<f64>,

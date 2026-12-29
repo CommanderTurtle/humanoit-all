@@ -1,0 +1,597 @@
+/// The compute engine the local editor and Companion pass shape kernels to
+/// (docs/compute-native.md). Every endpoint answers with the bytes the gated
+/// ports under experiments/ produce, so a green experiment gate is also the
+/// proof for this server: the same `form_grid_parts`, `arm_sections` and
+/// `tissue` solver code runs here as in the pilots.
+///
+/// Protocol: little-endian 'HMC1' frames (see src/compute/native.js) - a
+/// directory of (id, elements, kind: 0 f32, 1 f64, 2 i32) followed by the raw
+/// array bytes padded to eight. Scalars travel as one-element f64 arrays.
+/// Responses echo a status array with id 1000 + kernel.
+namespace compute
+
+/// The page may send a whole fitted body; 96 MiB covers anchor, regions and
+/// positions for meshes far past the shipped ones.
+pub const MAX_BODY: u64 = 96 * 1048576
+
+// ---------------------------------------------------------------- framing --
+
+priv struct Field {
+    id: u64,
+    kind: u64,
+    elems: u64,
+    start: u64,
+}
+
+priv struct Frame {
+    fields: Vec<Field>,
+}
+
+priv fn u32_at(d: [u8], at: u64) -> u32 {
+    d[at].to_u32() | (d[at + 1].to_u32() << 8) | (d[at + 2].to_u32() << 16) | (d[at + 3].to_u32() << 24)
+}
+
+priv fn u64_at(d: [u8], at: u64) -> u64 {
+    let v: u64 = 0
+    for k: u64 in 0..8 {
+        v = v | (d[at + k].to_u64() << (8 * k))
+    }
+    v
+}
+
+priv fn f32_at(d: [u8], at: u64) -> f32 {
+    std.f32.from_bits(u32_at(d, at))
+}
+
+priv fn i32_of(v: u32) -> i32 {
+    if v <= 2147483647u32 {
+        v.to_i32()
+    }
+    else {
+        (v.to_i64() - 4294967296).to_i32()
+    }
+}
+
+priv fn u32_of(v: i32) -> u32 {
+    if v < 0 {
+        (v.to_i64() + 4294967296).to_u32()
+    }
+    else {
+        v.to_u32()
+    }
+}
+
+/// Bytes an `elems`-element array of `kind` occupies.
+priv fn width(kind: u64) -> u64 {
+    match kind {
+        0 => 4
+        1 => 8
+        2 => 4
+        _ => 0
+    }
+}
+
+/// Parse the directory, validating every span before a single kernel byte is
+/// read: a runtime trap would take the whole server down, so nothing indexes
+/// past a checked length anywhere below.
+priv fn parse(d: [u8], kernel: u64) -> Option<Frame> {
+    if d.len() < 16 { return Option.None }
+    // 'HMC1'
+    if d[0] != 72u8 || d[1] != 77u8 || d[2] != 67u8 || d[3] != 49u8 { return Option.None }
+    if d[4].to_u64() != kernel { return Option.None }
+    let count: u64 = u32_at(d, 8).to_u64()
+    if count > 64 { return Option.None }
+    let head: u64 = 16 + 16 * count
+    if d.len() < head { return Option.None }
+    let fields: Vec<Field> = Vec.new<Field>()
+    let cursor: u64 = head
+    for n: u64 in 0..count {
+        let id: u64 = u32_at(d, 16 + 16 * n).to_u64()
+        let elems: u64 = u32_at(d, 20 + 16 * n).to_u64()
+        let kind: u64 = d[24 + 16 * n].to_u64()
+        if width(kind) == 0 { return Option.None }
+        if cursor + elems * width(kind) > d.len() { return Option.None }
+        fields.push(Field { id: id, kind: kind, elems: elems, start: cursor })
+        cursor = cursor + ((elems * width(kind) + 7) / 8) * 8
+    }
+    Option.Some(Frame { fields: fields })
+}
+
+priv fn find(f: Frame, id: u64) -> Option<Field> {
+    for x in f.fields {
+        if x.id == id { return Option.Some(x) }
+    }
+    Option.None
+}
+
+/// Copy one f32 array out of the request. The kernels want owned buffers so
+/// the response can outlive the connection's reused receive buffer.
+priv fn f32s(d: [u8], f: Frame, id: u64) -> Option<Vec<f32>> {
+    let x = find(f, id)?
+    if x.kind != 0 { return Option.None }
+    let v: Vec<f32> = Vec.with_capacity<f32>(x.elems)
+    for n: u64 in 0..x.elems {
+        v.push(f32_at(d, x.start + 4 * n))
+    }
+    Option.Some(v)
+}
+
+priv fn f64s(d: [u8], f: Frame, id: u64) -> Option<Vec<f64>> {
+    let x = find(f, id)?
+    if x.kind != 1 { return Option.None }
+    let v: Vec<f64> = Vec.with_capacity<f64>(x.elems)
+    for n: u64 in 0..x.elems {
+        v.push(std.f64.from_bits(u64_at(d, x.start + 8 * n)))
+    }
+    Option.Some(v)
+}
+
+priv fn i32s(d: [u8], f: Frame, id: u64) -> Option<Vec<i32>> {
+    let x = find(f, id)?
+    if x.kind != 2 { return Option.None }
+    let v: Vec<i32> = Vec.with_capacity<i32>(x.elems)
+    for n: u64 in 0..x.elems {
+        v.push(i32_of(u32_at(d, x.start + 4 * n)))
+    }
+    Option.Some(v)
+}
+
+/// One u64 scalar, or `or` when the page sent no such id.
+priv fn one(d: [u8], f: Frame, id: u64, or: f64) -> f64 {
+    match f64s(d, f, id) {
+        .Some(v) => if v.len() > 0 { v[0] } else { or }
+        .None => or
+    }
+}
+
+priv fn put_u32(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8) & 255u32).to_u8())
+    out.push(((v >> 16) & 255u32).to_u8())
+    out.push(((v >> 24) & 255u32).to_u8())
+}
+
+priv fn put_u64(mut out: Vec<u8>, v: u64) {
+    for k: u64 in 0..8 {
+        out.push(((v >> (8 * k)) & 255u64).to_u8())
+    }
+}
+
+priv fn put_f32(mut out: Vec<u8>, v: f32) { put_u32(mut out, v.to_bits()) }
+priv fn put_f64(mut out: Vec<u8>, v: f64) { put_u64(mut out, v.to_bits()) }
+
+priv struct Out {
+    ids: Vec<u64>,
+    kinds: Vec<u64>,
+    counts: Vec<u64>,
+    body: Vec<u8>,
+}
+
+priv fn out_new(kernel: u64) -> Out {
+    let o = Out { ids: Vec.new<u64>(), kinds: Vec.new<u64>(), counts: Vec.new<u64>(), body: Vec.new<u8>() }
+    // The status echo the page checks before trusting anything else.
+    o.ids.push(1000 + kernel); o.kinds.push(1); o.counts.push(1)
+    put_f64(mut o.body, 1.0)
+    o
+}
+
+priv fn out_f32(mut o: Out, id: u64, v: [f32]) {
+    o.ids.push(id); o.kinds.push(0); o.counts.push(v.len())
+    for x in v { put_f32(mut o.body, x) }
+    while o.body.len() % 8 != 0 { o.body.push(0u8) }
+}
+
+priv fn out_f64(mut o: Out, id: u64, v: [f64]) {
+    o.ids.push(id); o.kinds.push(1); o.counts.push(v.len())
+    for x in v { put_f64(mut o.body, x) }
+}
+
+priv fn out_i32(mut o: Out, id: u64, v: [i32]) {
+    o.ids.push(id); o.kinds.push(2); o.counts.push(v.len())
+    for x in v { put_u32(mut o.body, u32_of(x)) }
+    while o.body.len() % 8 != 0 { o.body.push(0u8) }
+}
+
+priv fn out_bytes(kernel: u64, mut o: Out) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(16 + 16 * o.ids.len() + o.body.len())
+    out.push(72u8); out.push(77u8); out.push(67u8); out.push(49u8)
+    out.push(kernel.to_u8()); out.push(0u8); out.push(0u8); out.push(0u8)
+    put_u32(mut out, o.ids.len().to_u32())
+    put_u32(mut out, 0u32)
+    let head: u64 = 16 + 16 * o.ids.len()
+    for n: u64 in 0..o.ids.len() {
+        put_u32(mut out, o.ids[n].to_u32())
+        put_u32(mut out, o.counts[n].to_u32())
+        out.push(o.kinds[n].to_u8())
+        for k: u64 in 0..7 { out.push(0u8) }
+    }
+    while out.len() < head { out.push(0u8) }
+    for b in o.body { out.push(b) }
+    out
+}
+
+priv fn binary(kernel: u64, mut o: Out) -> http.Response {
+    http.Response { status: 200, content_type: "application/octet-stream", headers: "", body: http.Body.Bytes(out_bytes(kernel, mut o)) }
+}
+
+priv fn bad(note: str) -> http.Response {
+    http.Response { status: 400, content_type: "application/json", headers: "", body: http.Body.Text("{\"error\":\"${note}\"}") }
+}
+
+// ------------------------------------------------------------ vector maths --
+// The same operand order as three.js `Vector3.applyQuaternion`, so a native
+// goal equals the one the JavaScript solver would have written.
+
+priv fn qrotate(v: [f64; 3], q: [f64; 4]) -> [f64; 3] {
+    let tx: f64 = 2.0 * (q[1] * v[2] - q[2] * v[1])
+    let ty: f64 = 2.0 * (q[2] * v[0] - q[0] * v[2])
+    let tz: f64 = 2.0 * (q[0] * v[1] - q[1] * v[0])
+    [
+        v[0] + q[3] * tx + (q[1] * tz - q[2] * ty),
+        v[1] + q[3] * ty + (q[2] * tx - q[0] * tz),
+        v[2] + q[3] * tz + (q[0] * ty - q[1] * tx),
+    ]
+}
+
+priv fn vsub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+priv fn vadd(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+priv fn dot(a: [f64; 3], b: [f64; 3]) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+priv fn length(a: [f64; 3]) -> f64 { std.f64.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) }
+
+priv fn at3(v: [f64], i: u64) -> [f64; 3] { [v[3 * i], v[3 * i + 1], v[3 * i + 2]] }
+priv fn put3(mut v: Vec<f64>, i: u64, p: [f64; 3]) {
+    v[3 * i] = p[0]; v[3 * i + 1] = p[1]; v[3 * i + 2] = p[2]
+}
+
+priv struct Cage {
+    damping: f64,
+    gravity: f64,
+    support: f64,
+    lower: f64,
+    height: f64,
+    mu: f64,
+    sign: f64,
+    root: [f64; 3],
+    normal: [f64; 3],
+}
+
+priv fn cage_of(p: [f64], n: u64) -> Cage {
+    let b: u64 = 13 * n
+    Cage {
+        damping: p[b], gravity: p[b + 1], support: p[b + 2], lower: p[b + 3],
+        height: p[b + 4], mu: p[b + 5], sign: p[b + 6],
+        root: [p[b + 7], p[b + 8], p[b + 9]],
+        normal: [p[b + 10], p[b + 11], p[b + 12]],
+    }
+}
+
+// --------------------------------------------------------------- endpoints --
+
+/// One 60 Hz rebuild: rasterise the neutral skin onto the tangent plane.
+priv fn grid(d: [u8], f: Frame) -> Option<http.Response> needs { std.tasks.Tasks } {
+    let a = f32s(d, f, 1)?
+    let t = i32s(d, f, 2)?
+    if a.len() % 3 != 0 { return Option.None }
+    for k in t {
+        // form_grid indexes `anchor` by triangle; a bad index would trap.
+        if k.to_i64() * 3 + 2 >= a.len().to_i64() { return Option.None }
+    }
+    let center: u64 = one(d, f, 11, 0.0).to_u64()
+    if center + 2 >= a.len() { return Option.None }
+    let sign: f64 = one(d, f, 12, 1.0)
+    let parts: u64 = one(d, f, 13, 8.0).to_u64()
+    let g = formgrid.form_grid_parts(a.view_of(), t.view_of(), center, sign, parts)
+    let mid = formgrid.midline(a.view_of(), t.view_of(), sign, g.tri.view_of(), g.bary.view_of())
+    let o = out_new(1)
+    out_i32(mut o, 101, g.tri.view_of())
+    out_f32(mut o, 102, g.bary.view_of())
+    out_f32(mut o, 103, mid.view_of())
+    Option.Some(binary(1, mut o))
+}
+
+/// One profile-slider rebuild: warp every vertex and joint of both arms.
+priv fn arms(d: [u8], f: Frame) -> Option<http.Response> needs { std.tasks.Tasks } {
+    let pos = f32s(d, f, 1)?
+    let joints = f32s(d, f, 2)?
+    let anchor = f32s(d, f, 3)?
+    let bicep = f32s(d, f, 4)?
+    let elbow = f32s(d, f, 5)?
+    let forearm = f32s(d, f, 6)?
+    let wrist = f32s(d, f, 7)?
+    let chain32 = i32s(d, f, 8)?
+    let kinds32 = i32s(d, f, 9)?
+    let base = f32s(d, f, 10)?
+    let verts: u64 = pos.len() / 3
+    if pos.len() % 3 != 0 || base.len() % 3 != 0 { return Option.None }
+    if anchor.len() != pos.len() { return Option.None }
+    if bicep.len() != verts || elbow.len() != verts || forearm.len() != verts || wrist.len() != verts { return Option.None }
+    if chain32.len() != 6 { return Option.None }
+    let chain: Vec<u64> = Vec.new<u64>()
+    for k in chain32 {
+        if k < 0 || k.to_u64() * 3 + 2 >= base.len() { return Option.None }
+        chain.push(k.to_u64())
+    }
+    if kinds32.len() * 3 != joints.len() { return Option.None }
+    let kinds: Vec<u64> = Vec.new<u64>()
+    for k in kinds32 {
+        kinds.push(if k < 0 { 0 } else { k.to_u64() })
+    }
+    let s11 = f64s(d, f, 11)?
+    if s11.len() < 7 { return Option.None }
+    // The page sends 0 for "you decide": a sidecar has the whole machine, the
+    // browser does not, and the measured win for this kernel is the fan-out.
+    let parts: u64 = if s11[6].to_u64() == 0 { 8 } else { s11[6].to_u64() }
+    arms.arm_sections(mut pos.view_of_mut(), mut joints.view_of_mut(), anchor.view_of(), bicep.view_of(),
+        elbow.view_of(), forearm.view_of(), wrist.view_of(), kinds.view_of(), base.view_of(), chain.view_of(),
+        verts, s11[0], s11[1], s11[2], s11[3], s11[4], s11[5] != 0.0, parts)
+    let o = out_new(2)
+    out_f32(mut o, 101, pos.view_of())
+    out_f32(mut o, 102, joints.view_of())
+    Option.Some(binary(2, mut o))
+}
+
+// The soft-body solver, cage-for-cage, mirroring `src/epic/soft-body.js`
+// operator by operator: the per-node drag about the moving torso, the support
+// and tether springs, the base/midline/height walls, the medial contact pass
+// between the pair, and the velocity that `finish` recomputes at the end.
+
+priv struct Contact { a: u64, b: u64, r: f64 }
+
+priv fn contacts(rest: [f64], cages: u64, limit: f64, cap: f64) -> Vec<Contact> {
+    let list: Vec<Contact> = Vec.new<Contact>()
+    if cages < 2 { return list }
+    for a: u64 in tissue.FIXED..tissue.NODES {
+        for b: u64 in tissue.FIXED..tissue.NODES {
+            // `a`/`b` stay cage-local so the apply pass can index either solver;
+            // only the distance reads the two cages' shared rest buffer.
+            let d: f64 = length(vsub(at3(rest, a), at3(rest, tissue.NODES + b)))
+            if d < limit {
+                list.push(Contact { a: a, b: b, r: std.f64.min(cap, d * 0.98) })
+            }
+        }
+    }
+    list
+}
+
+/// One substep of one cage, `soft-body.js`'s `solver.step` body. `goal` is
+/// written through so the caller (the page, which reads `offsets()`) can keep
+/// the same support frame the JavaScript solver keeps.
+priv fn solver_step(mut s: tissue.Solver, mut goal: Vec<f64>, c: Cage, dt: f64, q: [f64; 4], t: [f64; 3], settle: bool) {
+    let drag: f64 = 1.0 - std.f64.exp(0.0 - (if settle { 48.0 } else { c.damping }) * dt)
+    let normal = qrotate(c.normal, q)
+    let lateral = qrotate([c.sign, 0.0, 0.0], q)
+    let up = qrotate([0.0, 1.0, 0.0], q)
+    let origin = vadd(qrotate(c.root, q), t)
+    for i: u64 in 0..tissue.NODES {
+        let before = at3(goal.view_of(), i)
+        let g = vadd(qrotate(at3(s.rest.view_of(), i), q), t)
+        put3(mut goal, i, g)
+        if i < tissue.FIXED {
+            put3(mut s.pos, i, g)
+            continue
+        }
+        // `soft-body.js` snapshots `p.old` here, before the drag term, and
+        // `finish` recomputes velocity against it; skip that and the returned
+        // velocities chase the wrong baseline and the next frame explodes.
+        let old = at3(s.pos.view_of(), i)
+        put3(mut s.old, i, old)
+        let follow = vsub(g, before)
+        let v = at3(s.vel.view_of(), i)
+        v = [v[0] * (1.0 - drag) + follow[0] * (drag / dt),
+             v[1] * (1.0 - drag) + follow[1] * (drag / dt),
+             v[2] * (1.0 - drag) + follow[2] * (drag / dt)]
+        v[1] = v[1] - dt * c.gravity
+        let p = vadd(old, [v[0] * dt, v[1] * dt, v[2] * dt])
+        let k: f64 = c.support * c.support * 2700.0 + c.lower * std.f64.max(0.0, (c.root[1] - s.rest[3 * i + 1]) / c.height)
+        let f: f64 = k * dt * dt / (1.0 + k * dt * dt)
+        p = [p[0] + (g[0] - p[0]) * f, p[1] + (g[1] - p[1]) * f, p[2] + (g[2] - p[2]) * f]
+        let anchor = at3(goal.view_of(), 3)
+        let dir = vsub(p, anchor)
+        let len: f64 = length(dir)
+        let rest_len: f64 = length(vsub(at3(s.rest.view_of(), i), at3(s.rest.view_of(), 3))) * 1.045
+        let stretch: f64 = len - rest_len
+        if stretch > 0.0 && len > 1e-12 {
+            // `addScaledVector(direction, -stretch/length*min(.5, dt*dt*620))`:
+            // the move is proportional to the stretch, not a fixed slack cut.
+            let cut: f64 = stretch / len * std.f64.min(0.5, dt * dt * 620.0)
+            p = [p[0] - dir[0] * cut, p[1] - dir[1] * cut, p[2] - dir[2] * cut]
+        }
+        put3(mut s.vel, i, v)
+        put3(mut s.pos, i, p)
+    }
+    tissue.step(mut s, dt, c.mu, 3)
+    for i: u64 in tissue.FIXED..tissue.NODES {
+        let p = at3(s.pos.view_of(), i)
+        let wall: f64 = dot(vsub(p, origin), normal)
+        if wall < 0.002 { p = vadd(p, [normal[0] * (0.002 - wall), normal[1] * (0.002 - wall), normal[2] * (0.002 - wall)]) }
+        let gap: f64 = dot(vsub(p, t), lateral)
+        if gap < 0.002 { p = vadd(p, [lateral[0] * (0.002 - gap), lateral[1] * (0.002 - gap), lateral[2] * (0.002 - gap)]) }
+        let y: f64 = dot(vsub(p, origin), up)
+        if y < 0.0 - c.height * 1.14 {
+            let lift: f64 = 0.0 - c.height * 1.14 - y
+            p = vadd(p, [up[0] * lift, up[1] * lift, up[2] * lift])
+        }
+        put3(mut s.pos, i, p)
+    }
+}
+
+priv fn finish(mut s: tissue.Solver, dt: f64) {
+    tissue.preserve_volume(mut s)
+    for i: u64 in 0..tissue.NODES {
+        if i < tissue.FIXED { continue }
+        let p = at3(s.pos.view_of(), i)
+        let o = at3(s.old.view_of(), i)
+        put3(mut s.vel, i, [(p[0] - o[0]) / dt, (p[1] - o[1]) / dt, (p[2] - o[2]) / dt])
+    }
+}
+
+/// One playback frame - or the 50-step settle that starts one: the cage state
+/// travels with the request and the answer, so the engine keeps nothing a
+/// reload could corrupt.
+priv fn tissue_frame(d: [u8], f: Frame) -> Option<http.Response> {
+    let rest = f64s(d, f, 1)?
+    let pos = f64s(d, f, 2)?
+    let vel = f64s(d, f, 3)?
+    let params = f64s(d, f, 4)?
+    let rots = f64s(d, f, 5)?
+    let trans = f64s(d, f, 6)?
+    let dts = f64s(d, f, 7)?
+    if rest.len() == 0 || rest.len() % (tissue.NODES * 3) != 0 { return Option.None }
+    let cages: u64 = rest.len() / (tissue.NODES * 3)
+    if pos.len() != rest.len() || vel.len() != rest.len() { return Option.None }
+    if params.len() != 13 * cages || rots.len() % 4 != 0 || trans.len() != (rots.len() / 4) * 3 { return Option.None }
+    if dts.len() != 1 { return Option.None }
+    let s11 = f64s(d, f, 11)?
+    if s11.len() < 3 { return Option.None }
+    let settle: bool = one(d, f, 8, 0.0) != 0.0
+    // `goal` is solver state in `soft-body.js` (the moving support frame the
+    // damping term chases), so it travels with the request; a settle places it
+    // from the frame and ignores the incoming copy.
+    let incoming: Option<Vec<f64>> = if settle { Option.None } else { f64s(d, f, 9) }
+    if !settle && incoming is .Some(g) && g.len() != rest.len() { return Option.None }
+    let ids = tissue.tetrahedra()
+    let solvers: Vec<tissue.Solver> = Vec.new<tissue.Solver>()
+    let goals: Vec<Vec<f64>> = Vec.new<Vec<f64>>()
+    for c: u64 in 0..cages {
+        let lo: u64 = (tissue.NODES * 3) * c
+        let cage_rest: Vec<f64> = Vec.with_capacity<f64>(tissue.NODES * 3)
+        for k: u64 in lo..lo + tissue.NODES * 3 {
+            cage_rest.push(rest[k])
+        }
+        let s = tissue.build(cage_rest, ids)
+        for i: u64 in 0..tissue.NODES {
+            let g: u64 = 3 * ((tissue.NODES * c) + i)
+            let l: u64 = 3 * i
+            s.pos[l] = pos[g]; s.pos[l + 1] = pos[g + 1]; s.pos[l + 2] = pos[g + 2]
+            s.vel[l] = vel[g]; s.vel[l + 1] = vel[g + 1]; s.vel[l + 2] = vel[g + 2]
+        }
+        solvers.push(s)
+        let goal: Vec<f64> = Vec.with_capacity<f64>(tissue.NODES * 3)
+        match incoming {
+            .Some(g) => for k: u64 in lo..lo + tissue.NODES * 3 { goal.push(g[k]) }
+            .None => for k: u64 in 0..tissue.NODES * 3 { goal.push(0.0) }
+        }
+        goals.push(goal)
+    }
+    let list = contacts(rest.view_of(), cages, s11[0], s11[1])
+    // `pair.reset`: the settle starts from the frame's own pose, at rest, and
+    // runs its fixed warm-up steps at 1/180 s; a normal frame runs the
+    // substeps the page interpolated (slerp/lerp) out of the last frame.
+    let steps: u64 = if settle { s11[2].to_u64() } else { rots.len() / 4 }
+    if settle && rots.len() < 4 { return Option.None }
+    let dt: f64 = if settle { 1.0 / 180.0 } else { dts[0] }
+    for n: u64 in 0..steps {
+        let k: u64 = if settle { 0 } else { n }
+        let q: [f64; 4] = [rots[4 * k], rots[4 * k + 1], rots[4 * k + 2], rots[4 * k + 3]]
+        let t: [f64; 3] = [trans[3 * k], trans[3 * k + 1], trans[3 * k + 2]]
+        for c: u64 in 0..cages {
+            let cage = cage_of(params.view_of(), c)
+            if settle && n == 0 {
+                for i: u64 in 0..tissue.NODES {
+                    let g = vadd(qrotate(at3(solvers[c].rest.view_of(), i), q), t)
+                    put3(mut goals[c], i, g)
+                    put3(mut solvers[c].pos, i, g)
+                    put3(mut solvers[c].vel, i, [0.0, 0.0, 0.0])
+                }
+            }
+            solver_step(mut solvers[c], mut goals[c], cage, dt, q, t, settle)
+        }
+        for k in list {
+            // The medial contact pass: `a` is a node of cage 0, `b` of cage 1.
+            let pa = at3(solvers[0].pos.view_of(), k.a)
+            let pb = at3(solvers[1].pos.view_of(), k.b)
+            let axis = vsub(pa, pb)
+            let len: f64 = length(axis)
+            if len >= k.r || len < 1e-8 { continue }
+            let scale: f64 = (k.r - len) / (len * (solvers[0].inv[k.a] + solvers[1].inv[k.b]))
+            let ia: f64 = solvers[0].inv[k.a]
+            let ib: f64 = solvers[1].inv[k.b]
+            pa = [pa[0] + axis[0] * scale * ia, pa[1] + axis[1] * scale * ia, pa[2] + axis[2] * scale * ia]
+            let pb2 = at3(solvers[1].pos.view_of(), k.b)
+            pb2 = [pb2[0] - axis[0] * scale * ib, pb2[1] - axis[1] * scale * ib, pb2[2] - axis[2] * scale * ib]
+            put3(mut solvers[0].pos, k.a, pa)
+            put3(mut solvers[1].pos, k.b, pb2)
+        }
+        for c: u64 in 0..cages { finish(mut solvers[c], dt) }
+    }
+    let out_pos: Vec<f64> = Vec.with_capacity<f64>(rest.len())
+    let out_vel: Vec<f64> = Vec.with_capacity<f64>(rest.len())
+    for c: u64 in 0..cages {
+        for i: u64 in 0..tissue.NODES {
+            out_pos.push(solvers[c].pos[3 * i]); out_pos.push(solvers[c].pos[3 * i + 1]); out_pos.push(solvers[c].pos[3 * i + 2])
+            out_vel.push(solvers[c].vel[3 * i]); out_vel.push(solvers[c].vel[3 * i + 1]); out_vel.push(solvers[c].vel[3 * i + 2])
+        }
+    }
+    let o = out_new(3)
+    out_f64(mut o, 101, out_pos.view_of())
+    out_f64(mut o, 102, out_vel.view_of())
+    Option.Some(binary(3, mut o))
+}
+
+// ------------------------------------------------------------------- server --
+
+// `needs { std.tasks.Tasks }`: the two parallel kernels fan out over the task
+// pool, and `main` wires the pool once for the process, so one warm pool
+// serves every request instead of a fresh one per frame.
+layer compute.Kernels: http.App needs { std.tasks.Tasks } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/status", 0)?
+        b.add(.Post, "/grid", 1)?
+        b.add(.Post, "/arms", 2)?
+        b.add(.Post, "/tissue", 3)?
+        // The editor server strips its /compute prefix before proxying; pages
+        // and qa scripts that call the engine directly use the prefixed form.
+        b.add(.Get, "/compute/status", 4)?
+        b.add(.Post, "/compute/grid", 5)?
+        b.add(.Post, "/compute/arms", 6)?
+        b.add(.Post, "/compute/tissue", 7)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        let id: u32 = req.route_id
+        let body = req.body_bytes()
+        match id {
+            0 | 4 => http.Response { status: 200, content_type: "application/json", headers: "",
+                body: http.Body.Text("{\"ready\":true,\"kernels\":[\"grid\",\"arms\",\"tissue\"],\"version\":\"humanoit-compute 0.1\",\"max_body\":${MAX_BODY}}") }
+            1 | 5 => match parse(body, 1) {
+                .Some(f) => match grid(body, f) { .Some(answer) => answer, .None => bad("malformed grid frame") }
+                .None => bad("malformed frame")
+            }
+            2 | 6 => match parse(body, 2) {
+                .Some(f) => match arms(body, f) { .Some(answer) => answer, .None => bad("malformed arms frame") }
+                .None => bad("malformed frame")
+            }
+            3 | 7 => match parse(body, 3) {
+                .Some(f) => match tissue_frame(body, f) { .Some(answer) => answer, .None => bad("malformed tissue frame") }
+                .None => bad("malformed frame")
+            }
+            _ => http.Response { status: 405, content_type: "application/json", headers: "", body: http.Body.Text("{\"error\":\"method\"}") }
+        }
+    }
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, http.RouteConflict, std.Malformed, std.Overflow } {
+    let port: u16 = match std.sys.Env.var("HUMANOIT_COMPUTE_PORT") {
+        .Some(v) => {
+            let n: u16 = std.num.parse_u16(std.text.trim(v))?
+            if n < 1024 {
+                std.sys.Stdio.eprintln("HUMANOIT_COMPUTE_PORT must be a port from 1024 to 65535.")
+                return
+            }
+            n
+        }
+        .None => 5881
+    }
+    let options = http.ServeOptions { config: http.Config { max_body: MAX_BODY } }
+    provide { std.sys.Host, std.tasks.PoolTasks, compute.Kernels } {
+        std.sys.Stdio.eprintln("Blood compute engine on http://127.0.0.1:${port}/status")
+        http.serve_with(port, options, { _ => .Continue })?
+    }
+}

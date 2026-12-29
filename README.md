@@ -78,7 +78,7 @@ npm run build:web
 
 ## Blood kernels: three ports, measured
 
-Nothing shipped runs [Blood](https://github.com/anomalyco/blood) yet; the JavaScript in this repository stays the source of truth. Three kernels have been ported and measured - the chest shape rasterizer, the per-frame tissue solver and the whole-body profile warp - each one gated on reproducing the shipped code before any speed is quoted, each table below timed in one minute on a 24-core box with one core on each side unless a row says otherwise. This machine is a desktop, not a benchmark rig: repeat runs move these ratios by ±30%, most of it on the high-thread rows, so read the single-core rows as the reliable part and the threaded rows as what the pool can give when nothing else is running. The native rows are the driver's default build (x86-64-v3, i.e. an AVX2-class machine) and the wasm row default SIMD-128, which Blood's perf guide documents as the shipped target defaults; the one ISA switch tested - a `BLOOD_CPU=generic` rebuild of the tissue solver - moved its timings inside that drift band, so that port's ratios do not lean on the default target.
+The local editor can run shipped shape work through a native [Blood](https://github.com/anomalyco/blood) sidecar - see *The compute engine, wired* below. The JavaScript in this repository stays the source of truth: every kernel answers from JavaScript whenever the engine is off, absent or refused, and the shipped behaviour does not depend on it being there. Three kernels have been ported and measured - the chest shape rasterizer, the per-frame tissue solver and the whole-body profile warp - each one gated on reproducing the shipped code before any speed is quoted, each table below timed in one minute on a 24-core box with one core on each side unless a row says otherwise. This machine is a desktop, not a benchmark rig: repeat runs move these ratios by ±30%, most of it on the high-thread rows, so read the single-core rows as the reliable part and the threaded rows as what the pool can give when nothing else is running. The native rows are the driver's default build (x86-64-v3, i.e. an AVX2-class machine) and the wasm row default SIMD-128, which Blood's perf guide documents as the shipped target defaults; the one ISA switch tested - a `BLOOD_CPU=generic` rebuild of the tissue solver - moved its timings inside that drift band, so that port's ratios do not lean on the default target.
 
 ### The shape pass: `formGrid`
 
@@ -128,7 +128,21 @@ Two honest caveats in that table. First, the single-core port is the reliable pa
 
 So the port is a real cut to the solver's share of a frame: one character's four cages go from 299 µs to 74 µs (4.0×) on one core, four characters from 1.11 ms to 0.42 ms (2.7×), and `wasm32` would carry the same single-core number into the browser, since `Tasks.width() == 1` there caps it at the one-core row either way.
 
-Reproduce all three (`blood` 0.0.26, Clang 16+, `wasm-ld` from `lld`); binaries, `grid.wasm`, `grid.txt`, `tissue.txt` and `arms.txt` are generated, not checked in:
+### The compute engine, wired (`compute/`)
+
+The three ports live in one library (`shared/`) that both the pilots and a server binary build against: `compute/main.blood` answers `POST /compute/grid|arms|tissue` and `GET /compute/status` on `127.0.0.1:5881` with raw float buffers - `'HMC1'`, kernel id, a table of `(id, length, kind)`, 8-aligned payloads - no JSON, no sessions; the tissue solver's state travels with every request and answer, so an engine restart costs one frame of JavaScript. The page only ever calls same-origin `/compute/*`: the dev server (`services/compute-native.mjs`) and Companion pass the bytes through, exactly like the motion provider, and `src/compute/native.js` falls back to the JavaScript kernels on any 4xx/5xx, timeout or absence.
+
+What is wired where the win is real:
+
+- **Soft-body playback** (`cageMotion` in `src/epic/soft-body.js`). Each playback frame ships its interpolated substeps and solver state to the engine; the answer is that state one frame on, and adopting it skips the tab's own integration - during smooth playback the page never runs the solver, it writes ~1k floats and paints. One answer in flight, late answers dropped, seeks and seeks-back (`restore`) stay in JavaScript, and an engine that vanishes mid-playback just... stops helping. The rendered motion lags exactly one frame, which is what soft-body follow-through already is.
+- **The chest grid** warms `patch.grid` on the engine whenever a fitted mesh is first assembled (`warmFormGrid` from `src/epic/breasts.js`); the synchronous builder keeps the patch whichever answer arrives first.
+- **The arm warp** answers from the engine for batch callers (`nativeArmSections`); the synchronous interactive rebuild chain deliberately stays JavaScript, because awaiting a ~6 ms round trip to replace a 1.2 ms kernel is a loss, not a win.
+
+`npm run compute:build && npm run compute` starts the engine (build: `blood build . --lto thin -o compute-server`); `npm run dev` mounts the proxy. `npm run compute:gate` boots its own engine and byte-compares it against the shipped JavaScript: grid cell-for-cell, arms bit-for-bit over 90k vertices, tissue settle equal to the shipped `pair.reset` to the last ulp, and a 600-frame moving-torso stream agreeing to `max_pos_delta=5.7e-9 / max_vel_delta=5.7e-7`. Measured round trips on this box, loopback, warm engine: grid 2.3 ms (`n=150`) to 5.8 ms (`n=300`), arms 6.0 ms at 90k vertices, tissue 0.33 ms per streamed frame. So the honest framing: single-call latency is *higher* than the in-process JavaScript kernel - the engine pays encode, decode and a proxy hop - and the value is that the work leaves the render thread during animation (where the editor's lag actually lives) and fans out over cores in batch jobs (`parts` defaults to the pool width, not the browser's one wasm thread).
+
+Knobs: `HUMANOIT_COMPUTE_PORT` (5881), `BLOOD_BIN`, `HUMANOIT_COMPUTE_DEBUG=1` echoes engine refusals in the console, and `HUMANOIT_COMPUTE_NATIVE=off` keeps the page off the engine entirely. Hosted pages reach the engine through Companion (it appears in the pairing consent as *Native shape compute*); pages without Companion never notice it. Protocol and ops detail: [docs/compute-native.md](docs/compute-native.md).
+
+Reproduce all three pilots (`blood` 0.0.26, Clang 16+, `wasm-ld` from `lld`); binaries, `grid.wasm`, `grid.txt`, `tissue.txt` and `arms.txt` are generated, not checked in:
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
@@ -143,6 +157,9 @@ node tissue-harness.mjs 4 600 tissue.txt                                # JS hal
 cd ../blood-arms
 blood build arms.main -o arms-pilot && ./arms-pilot 90000 41 arms.txt
 node arms-harness.mjs 90000 41 arms.txt                                 # JS half + bit-for-bit gate
+cd ../../compute
+blood build . --lto thin -o compute-server                              # the sidecar both servers spawn
+node gate.mjs                                                           # engine vs shipped JS, byte for byte
 ```
 Each harness exits non-zero when the port disagrees with the shipped code, or when the dump it is handed was produced for a different problem size, so a green run is the proof rather than a line to read. A fourth argument to `tissue-pilot` prints a per-stage trace of one particle - placement, integration, solve, contact, finish - which is how a wrong cross product in the shape gradients got found: the two sides agreed until the solve, and disagreed after it.
 

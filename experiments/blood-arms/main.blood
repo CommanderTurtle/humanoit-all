@@ -184,8 +184,10 @@ priv fn run(mut body: Body, mut joints: [f32], base: [f32], kinds: [u64], chain:
 }
 
 /// `./arms-pilot [vertices] [reps] [dump path]`
-pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
-    provide { std.tasks.PoolTasks } {
+// The toolchain wires `std.tasks.Tasks` at the entry; as a library member of
+// the workspace (compute/ depends on this package) the same body just names
+// what it needs, which is what lets the compute engine call these kernels.
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let args = std.os.args()
         let verts: u64 = if args.len() > 0 { std.num.parse_u64(args[0])? } else { VERTS }
         let reps: u64 = if args.len() > 1 { std.num.parse_u64(args[1])? } else { 31 }
@@ -230,5 +232,4 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.I
             out.push_str("\n")
         }
         std.sys.Fs.write(path, out.into_vec())?
-    }
 }

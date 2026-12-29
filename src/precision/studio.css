@@ -43,7 +43,7 @@ input[type=number]{width:71px;text-align:right;border:1px solid var(--edge);bord
 
 /* Use the same NixieFX surface and controls as the character workspace. */
 :root{--mono:'JetBrains Mono',monospace;--paper:var(--pg-panel);--fill:var(--pg-sunken);--ink:var(--pg-text);--sub:var(--pg-text-2);--accent:var(--pg-accent-2);color-scheme:dark}
-body{background:var(--pg-app);color:var(--pg-text);font:12px/1.45 var(--pg-interface-font);--ink:var(--pg-text);--accent:var(--pg-accent-2);--edge:var(--pg-border-2);--wash:#49352c}
+body{background:var(--pg-app);color:var(--pg-text);font:12px/1.45 var(--pg-interface-font);--ink:var(--pg-text);--accent:var(--pg-accent-2);--edge:var(--pg-border-2);--wash:#2e1f47}
 #app{grid-template:46px minmax(0,1fr)/minmax(0,1fr) 8px clamp(326px,var(--right-width,380px),43vw);gap:10px 5px;padding:0 10px 10px}
 header{background:linear-gradient(#2d2925,#25211f);margin-inline:-10px;padding:0 14px}
 .brand img{border-radius:5px}
@@ -57,7 +57,7 @@ header .name,.select,.preview .select,input[type=number],select{background:var(-
 button,.context button{background:var(--pg-raised);border-radius:4px;padding:4px 8px;min-height:26px}
 button:hover,.select:hover{background:var(--pg-hover)}
 button[aria-pressed=true],.context button[aria-pressed=true]{color:var(--accent);background:var(--wash);border-color:var(--pg-accent)}
-button.primary{background:var(--pg-accent);color:#190e08;font-weight:600;height:28px}
+button.primary{background:var(--pg-accent);color:#ffffff;font-weight:600;height:28px}
 .base,.controls,.context{padding:10px 12px}
 .context{padding-top:0}
 .select{min-height:27px}

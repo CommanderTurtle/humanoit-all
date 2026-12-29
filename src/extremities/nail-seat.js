@@ -88,7 +88,7 @@ function concat(a,b){
 
 // Layer local subdivisions on any existing pressure or tip patch. The
 // welded prefix and UV split always retain their respective original IDs.
-function layer(body,source,mask){
+export function layer(body,source,mask){
   const input=source?{
     anchor:source.positions,triangles:source.triangles,
     get baseIndex(){return source.uvLayout().weld},

@@ -10,7 +10,7 @@
   color:var(--pg-text-2);box-shadow:var(--pg-inset)
 }
 .pg-project-tab:not(.active):hover{background:var(--pg-hover);color:var(--pg-text)}
-.pg-project-tab.active{background:var(--soft);border-color:#895642;color:var(--strong)}
+.pg-project-tab.active{background:var(--soft);border-color:#6d28d9;color:var(--strong)}
 .pg-project-tab .pg-project-tab-name{
   height:100%;padding:0 6px 0 9px;font-size:12px;font-weight:600;color:inherit;background:transparent
 }
@@ -55,7 +55,9 @@ dialog.pg-project-list{
 }
 @media(max-width:895px){
   .pg-project-topbar{gap:7px;padding-inline:7px}
-  .pg-project-topbar .brand strong{display:none}
+  .pg-project-topbar .brand strong{font-size:0;letter-spacing:0}
+  .pg-project-topbar .pg-brand-version{display:none}
+  .pg-project-topbar .pg-brand-name .brand-icon{margin-left:0}
 }
 @media(max-width:720px){
   .pg-app-actions .pg-open-wizard{width:26px;padding:0}

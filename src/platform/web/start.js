@@ -11,8 +11,7 @@ function showFrame(entry){
   if(entry==='editor'){
     const {root,header,nav,editor,presetPane,stage,layout}=editorFrame()
     root.classList.add('opening')
-    const brand=div('brand',attr(h('img'),{src:'./humanoit.png',alt:'',width:24,height:24}),
-      editorName())
+    const brand=div('brand',editorName())
     const open=button('Open',()=>location.assign('./'),'FolderOpen','pg-app-btn','Open project')
     header.append(div('pg-app-tabs',brand,div('pg-app-actions',open)))
     sections(nav,'epic')

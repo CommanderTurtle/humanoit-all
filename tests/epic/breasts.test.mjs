@@ -6,6 +6,7 @@ import {calculate,project} from '../../src/app/models.js'
 import {normalizeProject,nativeProject} from '../../src/app/storage.js'
 import {loadEpicPresets} from '../../src/presets/epic.js'
 import {exportBodyDNA,importBodyDNA} from '../../src/dna/index.js'
+import {contactDetector} from '../body/contact.mjs'
 
 const b=await rig(),centers=b.contours[2].vertex.map(v=>3*v)
 const both=values=>({left:values,right:{...values}})
@@ -21,11 +22,14 @@ test('Size grows both cups without changing apex spacing, rig or measurement tar
     assert.ok(after.values[1]>before.values[1]+1,key)
     near(before.values[2],after.values[2],.0001)
     for(const i of centers){
-      for(const d of [0,1])assert.equal(before.restPositions[i+d],after.restPositions[i+d])
-      near(after.restPositions[i+2]-before.restPositions[i+2],.0196)
+      // Volume grows in every direction. The apex keeps its span, comes
+      // forward and settles a little under its own weight.
+      assert.equal(before.restPositions[i],after.restPositions[i])
+      near(before.restPositions[i+1]-after.restPositions[i+1],0,.0012)
+      near(after.restPositions[i+2]-before.restPositions[i+2],.0110,.0004)
     }
     for(let i=0;i<b.anchor.length;i+=3){
-      if(Math.abs(b.anchor[i])<.19&&b.anchor[i+1]>1.17&&b.anchor[i+1]<1.39&&b.anchor[i+2]>.052)continue
+      if(Math.abs(b.anchor[i])<.19&&b.anchor[i+1]>1.09&&b.anchor[i+1]<1.39&&b.anchor[i+2]>.052)continue
       for(let j=i;j<i+3;j++)assert.equal(after.restPositions[j],before.restPositions[j])
     }
     delete s.detail.breasts
@@ -38,6 +42,14 @@ test('Independent shape controls, asymmetric edits, pose changes and project rel
     for(const x of [min,max]){
       s.detail.breasts={left:{[id]:x}}
       const m=calculate(b,s)
+      // Areola and nipple relief controls shape the studio overlay; nippleLift
+      // and nippleSpread organically resculpt the breast crown too.
+      if(/^(areola|nipple)/.test(id)&&id!=='nippleLift'&&id!=='nippleSpread'){
+        assert.deepEqual(m.restPositions,base.restPositions,id)
+        if(x)assert.notDeepEqual(m.anatomy.left,base.anatomy.left,id)
+        assert.deepEqual(m.anatomy.right,base.anatomy.right,id)
+        continue
+      }
       let changed=0
       for(let i=0;i<b.anchor.length;i+=3)for(let j=i;j<i+3;j++){
         if(m.restPositions[j]!==base.restPositions[j]){
@@ -50,15 +62,19 @@ test('Independent shape controls, asymmetric edits, pose changes and project rel
       else assert.ok(changed>50,id)
     }
   }
+  // Size widens and settles the cup, so check these two offsets by themselves.
+  s.detail.breasts=both({spacing:-10})
+  near(calculate(b,s).values[2],base.values[2]-1,.01)
+  s.detail.breasts=both({lift:6})
+  const lifted=calculate(b,s).restPositions
+  for(const i of centers)near(lifted[i+1]-base.restPositions[i+1],.006,.0001)
   s.detail.breasts=both({spacing:-10,lift:6,projection:8,size:15,roundness:55,upper:20})
   const m=calculate(b,s)
-  near(m.values[2],base.values[2]-1)
-  for(const i of centers)near(m.restPositions[i+1]-base.restPositions[i+1],.006)
   const saved=normalizeProject(JSON.parse(JSON.stringify(s)))
   assert.equal(saved.custom,false)
   assert.deepEqual(saved.detail,s.detail)
   assert.deepEqual(calculate(b,{...saved,pose:'stride'}).restPositions,m.restPositions)
-  assert.deepEqual(normalizeProject({...s,detail:{breasts:{right:{size:200,bogus:7},left:{width:'bad'}}}}).detail,{breasts:{right:{size:45}}})
+  assert.deepEqual(normalizeProject({...s,detail:{breasts:{right:{size:200,bogus:7},left:{width:'bad'}}}}).detail,{breasts:{right:{size:200}}})
 })
 test('Creator residual edits preserve the source measurements and millimeter offsets',async()=>{
   const lib=await loadEpicPresets(b),s=project('asian')
@@ -83,17 +99,26 @@ test('DNA round trip retains the sliders and applies their effect once',async()=
   for(const i of centers)for(const j of [i,i+1,i+2])near(restored.restPositions[j],m.restPositions[j])
 })
 
-test('Combined range endpoints preserve triangle orientation around the chest',()=>{
+test('No size or combination of limits folds the chest or pushes skin through skin',()=>{
+  const contacts=contactDetector({anchor:b.anchor,indices:b.triangles,baseIndex:Uint32Array.from({length:b.vertexCount},(_,i)=>i)})
+  const chest=k=>{const v=3*b.triangles[3*k];return Math.abs(b.anchor[v])<.19&&b.anchor[v+2]>.02&&b.anchor[v+1]>1.02&&b.anchor[v+1]<1.45}
   const face=(p,i,j,k)=>{
     const x=p[j]-p[i],y=p[j+1]-p[i+1],z=p[j+2]-p[i+2]
     const u=p[k]-p[i],v=p[k+1]-p[i+1],w=p[k+2]-p[i+2]
     return [y*w-z*v,z*u-x*w,x*v-y*u]
+  }
+  for(const size of [100,200,300]){
+    const s=project('asian');s.detail.breasts=both({size,cleavage:100})
+    assert.equal(contacts(calculate(b,s).restPositions).filter(pair=>pair.some(chest)).length,0,'size '+size)
   }
   for(const key of ['asian','neutral']){
     const s=project(key),base=calculate(b,s).restPositions
     for(const limit of ['min','max'])for(const flatten of [0,50,100]){
       s.detail.breasts=both({...Object.fromEntries(breastControls.map(c=>[c.id,c[limit]])),flatten})
       const p=calculate(b,s).restPositions
+      assert.equal(contacts(p).filter(pair=>pair.some(chest)).length,0,key+' '+limit+' crossings')
+      // A large breast hangs over its fold, so its underside may turn away.
+      if(limit==='max')continue
       for(let t=0;t<b.triangles.length;t+=3){
         const i=b.triangles[t]*3,j=b.triangles[t+1]*3,k=b.triangles[t+2]*3
         if(Math.abs(b.anchor[i+1]-1.25)>.16||Math.abs(b.anchor[i])>.21||b.anchor[i+2]<0)continue

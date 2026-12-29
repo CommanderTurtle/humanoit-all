@@ -8,7 +8,7 @@
 .draft-pane .draft-split{
   position:absolute;inset:0 auto 0 -4px;width:8px;cursor:col-resize;z-index:2;touch-action:none
 }
-.draft-split::after{content:"";position:absolute;inset:calc(50% - 17px) 2px;background:#846c5f;border-radius:3px}
+.draft-split::after{content:"";position:absolute;inset:calc(50% - 17px) 2px;background:#6b5b8c;border-radius:3px}
 .draft-split:is(:hover,:active,:focus-visible)::after{background:var(--accent)}
 .draft-header,.draft-toolbar,.draft-foot,.draft-row,.draft-foot label,.draft-value{display:flex;align-items:center;gap:7px}
 .draft-header{padding:0 7px 0 10px;min-height:34px;border-bottom:1px solid var(--line)}
@@ -16,7 +16,7 @@
 .draft-summary{font-size:11px;color:var(--sub);white-space:nowrap}
 .draft-toolbar{border-bottom:1px solid #141312;gap:2px;padding:4px 5px;background:var(--pg-panel-2)}
 .draft-toolbar button{flex:1;min-width:0;gap:5px;font-size:11.5px;height:30px;border-radius:4px;border:1px solid transparent}
-.draft-toolbar button[aria-pressed=true]{background:var(--soft);border-color:#845440;color:var(--strong);box-shadow:var(--pg-inset)}
+.draft-toolbar button[aria-pressed=true]{background:var(--soft);border-color:#6d28d9;color:var(--strong);box-shadow:var(--pg-inset)}
 .draft-toolbar svg{flex:none}
 .draft-paper{
   background-color:#1c222c;

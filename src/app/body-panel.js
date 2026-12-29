@@ -278,7 +278,7 @@ export function bodyParams(ctx){
 }
 
 const groups={
-  'Upper body':['head','posture','deltoid','armProfile','forearmProfile','hands'],
+  'Upper body':['head','posture','deltoid','armProfile','forearmProfile','forearmTaper','wristTaper','hands'],
   'Torso':['abdomen','taper'],
   'Lower body':['contour','shinDefinition','ankles','length','feet','instep']
 }

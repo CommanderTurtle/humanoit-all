@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {fabricGLSL} from './fabric.js'
+import {relaxBreastUVs} from './anatomy-mesh.js'
 import {groomVisibility} from './fiber-occlusion.js'
 import {bakeFaceGroom,compositeGroom} from './fiber-maps.js'
 
@@ -21,8 +22,13 @@ export function exportGeometry(figure){
   out.setAttribute('position',expandAttribute(g.attributes.position,map))
   out.setAttribute('normal',expandAttribute(figure.exportNormals(),map))
   const uv=Float32Array.from(b.nativeOnly?b.uv:b.tileUV??b.uv)
-  if(b.tileUV)out.setAttribute('uv1',new T.BufferAttribute(b.uv.slice(),2))
+  if(b.tileUV){
+    const uv1=b.uv.slice()
+    if(figure.restPositions)relaxBreastUVs(b,figure.restPositions,b.uv,uv1)
+    out.setAttribute('uv1',new T.BufferAttribute(uv1,2))
+  }
   if(!b.tileUV&&b.engine==='epic')for(let i=0;i<uv.length;i+=2)uv[i]*=.5
+  if(figure.restPositions)relaxBreastUVs(b,figure.restPositions,uv.slice(),uv)
   out.setAttribute('uv',new T.BufferAttribute(uv,2))
   return out
 }
@@ -74,7 +80,11 @@ export function bakeOutfit(stage,geometry,resolution=2048,{tile=null,onGroom,pro
   const visibility=mode==='studio'&&tile!==1&&body.engine==='epic'&&groomVisibility(figure,geometry,stage.look,!single)
   const uvMesh=geometry.clone()
   if(visibility)uvMesh.setAttribute('fiberAccess',new T.BufferAttribute(visibility,1))
-  if(body.tileUV)uvMesh.setAttribute('paintUV',new T.BufferAttribute(body.tileUV,2))
+  if(body.tileUV){
+    const paintUV=body.tileUV.slice()
+    if(figure.restPositions)relaxBreastUVs(body,figure.restPositions,body.tileUV,paintUV)
+    uvMesh.setAttribute('paintUV',new T.BufferAttribute(paintUV,2))
+  }
   for(const [key,attr] of Object.entries(surface.attributes))uvMesh.setAttribute(key,expandAttribute(attr,body.baseIndex))
   if(body.lining)for(let i=0;i<body.lining.length;i++)uvMesh.attributes.optics.setZ(i,body.lining[i])
   const uniforms={...surface.uniforms,bakeOutput:{value:0},separateMaps:{value:single},bakeTile:{value:new T.Vector2(single?tiles:1,tile??0)},clayMode:{value:mode==='clay'?1:0}}

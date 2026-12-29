@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {drawingMask,drawingView} from '../../src/app/auto-align/drawing.js'
 import {sections,fitDrawing} from '../../src/app/auto-align/fit-drawing.js'
-import {shapeProportions} from '../../src/epic/proportions.js'
+import {checkProportions,shapeProportions} from '../../src/epic/proportions.js'
 import {activeDetail} from '../../src/epic/breasts.js'
 import {folded} from '../../src/precision/solve/step.js'
 import {identityKey,neutralState} from '../../src/rig/schema.js'
@@ -259,4 +259,23 @@ test('Before uses the saved frame when a reset drawing has paper margins',async(
   close(result.info.before[0],expected)
   assert.deepEqual(result.placements[0][1],placement)
   assert.deepEqual(item,{x:0,y:0,height:2})
+})
+
+test('neck length, upper neck width and head size leave the shoulders in place',()=>{
+  const data={jointNames:['root','head','upperarm_l','lowerarm_l','hand_l','thigh_l','calf_l','foot_l'],contours:[],triangles:[0,1,2]}
+  const rest={
+    joints:Float32Array.of(0,0,0, 0,1.55,.01, .175,1.36,-.02, .3,1.1,0, .45,.9,0, .1,.9,0, .11,.48,0, .12,.08,0),
+    // skull top, chin, side of the upper neck, shoulder top
+    positions:Float32Array.of(0,1.66,0, 0,1.5,.11, .05,1.51,0, .15,1.4,0)
+  }
+  const at=(m,k)=>[...m.positions.slice(3*k,3*k+3)]
+  const shoulder=at(rest,3)
+  const short=shapeProportions(data,rest,{neckLength:-40})
+  close(at(short,0)[1],1.62);close(at(short,1)[1],1.46)
+  const wide=shapeProportions(data,rest,{neckTop:30})
+  assert.ok(at(wide,2)[0]>.06);close(at(wide,0)[1],1.66)
+  const big=shapeProportions(data,rest,{headScale:25})
+  assert.ok(at(big,0)[1]>1.68)
+  for(const m of [short,wide,big])at(m,3).forEach((v,c)=>close(v,shoulder[c]))
+  checkProportions({neckLength:-40,neckTop:30,headScale:-15})
 })

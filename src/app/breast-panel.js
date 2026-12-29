@@ -40,6 +40,44 @@ export function torsoPanel(ctx,measurements,pin,factor,lower){
     updateReadings()
     if(pin)pin.hidden=ctx[tab]==='shape'
   })
+  // Splitting moves one slider's value into two finer controls without snapping
+  // the current shape or marking a split alone as an unsaved edit.
+  const stored=(s,which,id)=>{
+    const v=s.detail[key]?.[which]??{},now=ctx.s.detail[key]?.[which]??{}
+    const halves=o=>((o.upperWidthIn??0)+(o.upperWidthOut??0))/2
+    if(id==='upperWidth')return (v.upperWidth??0)+halves(v)-halves(now)
+    if(id==='upperWidthIn'||id==='upperWidthOut')return (v[id]??0)+(v.upperWidth??0)-(now.upperWidth??0)
+    return v[id]??0
+  }
+  function addSplit(row,{flag,title,aria,split,join,replaces}){
+    const btn=document.createElement('button')
+    btn.type='button'
+    btn.className='param-split'
+    btn.title=title
+    btn.setAttribute('aria-label',aria)
+    btn.setAttribute('aria-pressed','false')
+    btn.innerHTML='<span class="split-glyph" aria-hidden="true">⇄</span><span>Split</span>'
+    btn.onclick=()=>ctx.edit(s=>{
+      const shape=s.detail.breasts??={}
+      const next=shape[flag]!==true
+      if(shape.left||shape.right)shape.physics??=physicsSettings()
+      if(next)shape[flag]=true
+      else delete shape[flag]
+      for(const k of ['left','right'])if(shape[k])(next?split:join)(shape[k])
+      const result=validate(shape)
+      if(result)s.detail.breasts=result
+      else delete s.detail.breasts
+    },'commit',{torso:key,updateReadings})
+    const name=row.querySelector('.param-label'),head=name.parentElement,cell=div('param-split-cell')
+    name.replaceWith(cell);cell.append(name,btn)
+    const whole=replaces?[...head.children,...row.querySelectorAll('.range-ends')].filter(el=>el!==cell):[]
+    ctx.watch(()=>{
+      const b=ctx.s.detail.breasts,id=row.dataset.control,on=b?.[flag]===true
+      btn.setAttribute('aria-pressed',String(on))
+      row.classList.toggle('is-split',on)
+      for(const el of whole)el.hidden=on&&!b?.left?.[id]&&!b?.right?.[id]
+    })
+  }
   const controls=sliders.map(c=>{
     const read=()=>sides.reduce((sum,k)=>sum+get(k,c.id),0)/sides.length
     const set=(v,phase)=>ctx.edit(s=>{
@@ -54,16 +92,42 @@ export function torsoPanel(ctx,measurements,pin,factor,lower){
     const row=slider(ctx,c,read,set,{
       inspect:{side},aria:label+' '+c.label.toLowerCase(),tip:c.tip,ends:ctx.showEnds,
       actual:()=>side==='both'&&get('left',c.id)!==get('right',c.id)?'Mixed':'',
-      hover:on=>ctx.hoverTape(on?tape:null),saved:s=>sides.map(k=>s.detail[key]?.[k]?.[c.id]??0),
+      hover:on=>ctx.hoverTape(on?tape:null),saved:s=>sides.map(k=>stored(s,k,c.id)),
       restore:base=>ctx.edit(s=>{
         const shape=s.detail[key]??={}
-        for(const k of sides)(shape[k]??={})[c.id]=base.detail[key]?.[k]?.[c.id]??0
+        for(const k of sides)(shape[k]??={})[c.id]=stored(base,k,c.id)
         const result=validate(shape)
         if(result)s.detail[key]=result
         else delete s.detail[key]
       })
     })
     row.dataset.search=keywords.split(' ').map(name=>name+' '+c.label).join(' ')
+    if(!lower&&c.id==='tilt')addSplit(row,{
+      flag:'splitTilt',title:'Control Breast tilt and Lower splay separately',aria:'Split breast tilt and lower splay',
+      split(v){if(v.tilt&&!v.splay)v.splay=Math.round(v.tilt*.75)},
+      join(v){delete v.splay}
+    })
+    if(!lower&&c.id==='upperWidth')addSplit(row,{
+      flag:'splitUpperWidth',title:'Control upper inner and outer slope width separately',aria:'Split upper slope width into inner and outer',
+      split(v){
+        const whole=v.upperWidth??0
+        for(const id of ['upperWidthIn','upperWidthOut'])v[id]=(v[id]??0)+whole
+        delete v.upperWidth
+      },
+      join(v){
+        v.upperWidth=Math.round((v.upperWidth??0)+((v.upperWidthIn??0)+(v.upperWidthOut??0))/2)
+        delete v.upperWidthIn;delete v.upperWidthOut
+      },
+      replaces:true
+    })
+    const parent=lower?null:{splay:'splitTilt',upperWidthIn:'splitUpperWidth',upperWidthOut:'splitUpperWidth'}[c.id]
+    if(parent){
+      row.classList.add('param-sub')
+      ctx.watch(()=>{
+        const b=ctx.s.detail.breasts
+        row.hidden=!(b?.[parent]===true||b?.left?.[c.id]||b?.right?.[c.id])
+      })
+    }
     return row
   })
   const physics=()=>ctx.s.detail[key]?.physics

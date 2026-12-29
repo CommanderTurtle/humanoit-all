@@ -71,6 +71,8 @@ export function previewInput(ctx,template,faceOnly=false){
   // The cutter measures the waist in the fitting pose. Without the tape
   // it falls back to a generic height and rescales the entire garment.
   const model={positions,joints,rotations,values,skin,restPositions,restJoints,restRotations,rest,head,
+    // Tops clear the nipples by their own shape settings.
+    anatomy:m.anatomy,
     stature:m.stature,samples:{4:m.samples?.[4]}}
   const {correctives,detail,custom,dynamics}=s
   const state={correctives,detail,custom,dynamics,head:performanceSettings(s)}

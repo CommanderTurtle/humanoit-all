@@ -43,10 +43,9 @@ function projectList(ctx,anchor){
 }
 
 export function projectBar(ctx){
-  const logo=attr(h('img'),{alt:'',src:'./humanoit.png'})
   const openMenu=e=>ctx.menu(e.currentTarget)
-  const brand=attr(button('',openMenu,'','brand','File menu'),{'aria-haspopup':'menu','aria-label':'Humanoit menu'})
-  brand.append(logo,editorName())
+  const brand=attr(button('',openMenu,'','brand','File menu'),{'aria-haspopup':'menu','aria-label':'humanoit-intosica menu'})
+  brand.append(editorName())
   const menu=attr(tool('Menu','Project menu',openMenu,'file-menu'),{'aria-haspopup':'menu',title:'File menu'})
   const name=attr(h('input','project-name'),{'aria-label':'Project name',maxlength:80,spellcheck:false})
   const tabs=attr(div('pg-project-tabs'),{'aria-label':'Open projects',role:'group'})

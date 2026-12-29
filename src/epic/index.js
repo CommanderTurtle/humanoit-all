@@ -13,7 +13,9 @@ import {createRanges,bodyGroups} from './ranges.js'
 import {identityMixer} from './blend.js'
 import {readEpic} from './archive.js'
 import {shinGain} from './shin.js'
+import {anatomySettings} from './breasts.js'
 import {createSculptor} from './sculpt.js'
+import {refineUpperBody} from './upper-body.js'
 import {createShape} from './shape.js'
 import {createPoser,loadPoseSkin,createBindCleanup} from '../posing/index.js'
 import {normals,topology} from '../math/mesh.js'
@@ -45,7 +47,7 @@ export async function loadEpic(options={}){
   const digits=createExtremities(data)
   const solve=identityMixer(data,fitter,presets)
   const normal=new Float32Array(data.base.length)
-  let key='',rest,head,loadingHead,fitKey='',base,anatomyKey='',anatomy,digitKey,digitRest,contourKey,contourRest
+  let key='',rest,head,loadingHead,fitKey='',base,formKey='',form,anatomyKey='',anatomy,digitKey,digitRest,contourKey,contourRest
   let native,loadingNative
   async function enableReference(){
     if(native)return native
@@ -71,7 +73,7 @@ export async function loadEpic(options={}){
     const identity=JSON.stringify([values,reference,options.source,options.prior,options.sourceRaw,options.blend,options.solved,options.creatorFit===true])
     if(fitKey!==identity){
       base=solve(values,{...options,native})
-      fitKey=identity
+      fitKey=identity;formKey=''
     }
     // Release may repeat the last target. Reuse its exact native solve,
     // but rebuild the sculpt and pose without the temporary equilibrium.
@@ -81,20 +83,24 @@ export async function loadEpic(options={}){
     const shapeKey=JSON.stringify([identity,sculpt,options.clean,!!preview,neckFit])
     if(anatomyKey!==shapeKey){
       const {breasts,glutes,...detail}=sculpt
+      if(formKey!==identity+!!preview){
+        form=refineUpperBody(data,base,{preview:!!preview})
+        formKey=identity+!!preview
+      }
       // A measurement changes the native shape under a fixed sculpt. Keep
       // offsets relative to that shape, never to the previous drag sample.
       const direct=preview&&!detail.sections&&!(options.clean??!reference)&&(breasts||glutes)
       if(direct&&preview.sculpt){
-        const positions=base.positions.slice(),joints=base.joints.slice()
+        const positions=form.positions.slice(),joints=form.joints.slice()
         preview.sculpt.surface(positions)
         preview.sculpt.skeleton(joints)
-        anatomy={...base,positions,joints,surveyCorrection:preview.sculpt.surveyCorrection}
+        anatomy={...form,positions,joints,surveyCorrection:preview.sculpt.surveyCorrection}
       }else{
-        anatomy=refine(base,detail,null,!direct)
+        anatomy=refine(form,detail,null,!direct)
         if(detail.survey||neckFit)anatomy=applySurveyCorrection(data,anatomy,detail,!direct,neckFit)
         if(direct&&preview.fixedSculpt)preview.sculpt={
-          surface:displacement(base.positions,anatomy.positions),
-          skeleton:displacement(base.joints,anatomy.joints),
+          surface:displacement(form.positions,anatomy.positions),
+          skeleton:displacement(form.joints,anatomy.joints),
           surveyCorrection:anatomy.surveyCorrection
         }
       }
@@ -149,7 +155,7 @@ export async function loadEpic(options={}){
     out.kneeFold=finishKnees(data,rest,legs,options.digits)
     const n=normals(out.positions,data.triangles,normal)
     return {...out,seated,digits:options.digits,head:rest.head,normals:n,restPositions:rest.positions,restBodyPositions:contourRest.positions,restJoints:rest.joints,restRotations:rest.rotations,
-      shinDefinition:shinGain(options.detail),creatorValues:base.values,creatorSamples:base.samples,values:rest.values,samples:rest.samples,stature:rest.stature,raw:rest.raw,globals:rest.globals,rest}
+      shinDefinition:shinGain(options.detail),anatomy:anatomySettings(options.detail),creatorValues:base.values,creatorSamples:base.samples,values:rest.values,samples:rest.samples,stature:rest.stature,raw:rest.raw,globals:rest.globals,rest}
   }
   if(options.native??(!options.bytes&&typeof window!=='undefined'))await enableReference()
   options.onProgress?.(1)

@@ -137,7 +137,7 @@ export function bindDialogs(ctx){
     ['Settings','Settings',()=>ctx.preferences(),'⌘,'],
     ['Change body engine','SwitchCamera',()=>ctx.changeEngine()],
     ['Shortcuts and help','CircleHelp',()=>ctx.help(),'?'],
-    ['About Humanoit','Info',showAbout]
+    ['About humanoit-intosica','Info',showAbout]
   ])
   ctx.presetMenu=(anchor,id)=>menu(anchor,[
     ['Open preset','FolderOpen',()=>ctx.loadCard(id)],

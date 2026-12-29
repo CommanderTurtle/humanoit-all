@@ -80,10 +80,17 @@ test('Applying the fit to an old draft preserves edited regions, pins and custom
 })
 
 test('Each left control affects only the selected side with simulation off',()=>{
-  const s=project('asian'),base=calculate(b,s).restPositions
+  const s=project('asian'),{restPositions:base,anatomy}=calculate(b,s)
   for(const c of gluteControls){
     s.detail.glutes={left:{[c.id]:c.max},physics:false}
-    const p=calculate(b,s).restPositions
+    const m=calculate(b,s),p=m.restPositions
+    // These two shape the studio overlay and never the fitted body.
+    if(c.id==='labia'||c.id==='mons'){
+      assert.deepEqual(p,base,c.id)
+      assert.notDeepEqual(m.anatomy.left,anatomy.left,c.id)
+      assert.deepEqual(m.anatomy.right,anatomy.right,c.id)
+      continue
+    }
     let changed=0
     for(let i=0;i<p.length;i+=3){
       if(p[i]===base[i]&&p[i+1]===base[i+1]&&p[i+2]===base[i+2])continue

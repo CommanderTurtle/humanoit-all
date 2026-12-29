@@ -63,8 +63,8 @@
   width: 40px;
   height: 40px;
   border-radius: 11px;
-  color: #fff8f1;
-  background: linear-gradient(135deg, var(--pg-accent), #8a4a32);
+  color: #ffffff;
+  background: linear-gradient(135deg, var(--pg-accent), #5b21b6);
   box-shadow:
     var(--pg-inset),
     0 6px 18px rgb(204 120 92 / 0.26);

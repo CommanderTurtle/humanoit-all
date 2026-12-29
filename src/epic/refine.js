@@ -3,7 +3,7 @@ import {smooth} from '../math/mesh.js'
 // A circumference alone cannot describe the profile of an arm. In each
 // segment's local section, scale the width and depth independently so the
 // profile can be tuned while preserving the elbow and wrist trajectories.
-function section(start,end,p,upper,profile){
+function section(start,end,p,upper,profile,round=false){
   const dx=p[end]-p[start],dy=p[end+1]-p[start+1],dz=p[end+2]-p[start+2]
   const len=Math.hypot(dx,dy,dz),ux=dx/len,uy=dy/len,uz=dz/len
   const q=Math.hypot(ux,uy)
@@ -17,7 +17,7 @@ function section(start,end,p,upper,profile){
     const local=profile?profile(t):0
     if(!mask&&!local)return
     const a=(vx*ax+vy*ay)*(.18*strength*mask+local*gain)
-    const b=(vx*bx+vy*by+vz*bz)*(-.072*strength*mask)
+    const b=(vx*bx+vy*by+vz*bz)*(-.072*strength*mask+(round?local*gain:0))
     pos[i]+=a*ax+b*bx;pos[i+1]+=a*ay+b*by;pos[i+2]+=b*bz
   }
 }
@@ -35,7 +35,9 @@ export function armSections(data,rest,detail,p,joints){
   for(const s of [1,-1]){
     const sign=s===1?'_l':'_r'
     const e=name('lowerarm'+sign),w=name('hand'+sign),u=name('upperarm'+sign)
-    const forearm=section(e,w,base,false,taper),arm=section(u,e,base,true,cap)
+    // Taper the forearm evenly in width and depth. Projects with authored
+    // sections were calibrated on width alone, so they keep that.
+    const forearm=section(e,w,base,false,taper,!detail.sections),arm=section(u,e,base,true,cap)
     const transform=(pos,i,f)=>{
       const x=pos[i],y=pos[i+1],z=pos[i+2]
       arm(pos,i,x,y,z,upper*f,f)

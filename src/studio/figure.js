@@ -25,6 +25,7 @@ import {createPortrait} from '../portrait/index.js'
 import {createWardrobe} from '../wardrobe/index.js'
 import {createSkirt} from '../skirt/index.js'
 import {createSurface,studioLook} from './fabric.js'
+import {createAnatomyMesh,anatomyFrame,relaxBreastUVs} from './anatomy-mesh.js'
 import {inheritSource} from './material-slots.js'
 import {eyeKeys} from '../portrait/eye-settings.js'
 import {lashDefaults} from '../portrait/head-properties.js'
@@ -91,9 +92,9 @@ export async function createFigure(body) {
   if(skirt)group.add(skirt.group)
   // Keep simulation, picking and sculpting on welded points. Only expand the
   // render mesh at UV seams for materials that sample the texture tiles.
-  const contact=contactSurface(),tips=createToeRefinement(body),neck=neckSurface()
+  const contact=contactSurface(),tips=createToeRefinement(body),neck=neckSurface(),anatomy=createAnatomyMesh(body)
   let anime,illustratedHair,eyewear
-  let first=true,preview,current,split,patch,mapped=geometry,slotUVs=false
+  let first=true,preview,current,split,splitBaseUV,splitBaseTileUV,uvRest,patch,mapped=geometry,slotUVs=false
   function show(source){
     mapped=contact.update(source,patch)
     mesh.geometry=neck.update(mapped,anime)
@@ -106,10 +107,22 @@ export async function createFigure(body) {
     if(!split){
       split=new T.BufferGeometry()
       split.setIndex(new T.BufferAttribute(body.indices,1))
-      const uv=body.tileUV?body.uv:Float32Array.from(body.uv,(v,i)=>i%2?v:v*.5)
-      split.setAttribute('uv',new T.BufferAttribute(uv,2))
-      if(body.tileUV)split.setAttribute('tileUV',new T.BufferAttribute(body.tileUV,2))
+      splitBaseUV=body.tileUV?body.uv:Float32Array.from(body.uv,(v,i)=>i%2?v:v*.5)
+      split.setAttribute('uv',new T.BufferAttribute(splitBaseUV.slice(),2))
+      if(body.tileUV){
+        splitBaseTileUV=body.tileUV
+        split.setAttribute('tileUV',new T.BufferAttribute(splitBaseTileUV.slice(),2))
+      }
       split.userData.toWelded=indices
+    }
+    if(current?.restPositions&&uvRest!==current.restPositions){
+      uvRest=current.restPositions
+      relaxBreastUVs(body,uvRest,splitBaseUV,split.attributes.uv.array)
+      split.attributes.uv.needsUpdate=true
+      if(splitBaseTileUV){
+        relaxBreastUVs(body,uvRest,splitBaseTileUV,split.attributes.tileUV.array)
+        split.attributes.tileUV.needsUpdate=true
+      }
     }
     for(const [key,attr] of Object.entries(geometry.attributes)){
       let dst=split.attributes[key]
@@ -186,20 +199,35 @@ export async function createFigure(body) {
     surface.shadows.update(group)
     setSurface(m)
     // Partial sculpt previews have no newly posed nails or toe normals.
-    if(!patch?.seated)patch=current.refinement
+    // Never reuse a stale subdivided anatomy patch whose vertices lag behind
+    // the live drag (which causes spike-stretching until release).
+    const hadAnatomy=!!patch?.seated
+    patch=current.refinement
+    if(hadAnatomy&&body.engine==='epic'&&body.anchor&&shape){
+      patch=anatomy.update(m,null,surface.uniforms.nipples.value,shape)
+      if(patch?.seated)setSurface(patch.seated)
+    }
     syncMapped()
   }
   function syncDigits(m,look){
     syncFingerNails({body,mesh,m,look,geometry})
     const plates=syncToePlates({body,mesh,m,look,geometry})
     patch=tips.update(m,look,plates)
+    if(body.engine==='epic'&&body.anchor&&look.shade!=='wire')patch=anatomy.update(m,patch,surface.uniforms.nipples.value,shape)
     if(patch?.seated)setSurface(patch.seated)
     syncMapped()
   }
-  let detail,detailKey,detailRest,detailPositions,detailNormals
+  let detail,detailKey,detailRest,detailPositions,detailNormals,shape
   let hands,handKey,handRest
   function update(m,look=studioLook,contactOnly=false){
     surface.uniforms.shinDefinition.value=m.shinDefinition??0
+    if(m.restPositions){
+      const info=anatomyFrame(body.anchor,m);shape=info.shape
+      surface.uniforms.nipples.value.set(...info.nip)
+      for(const [u,f] of [[surface.uniforms.anatomyL,shape.left],[surface.uniforms.anatomyR,shape.right]])u.value.set(f.areola,f.nipple,f.hue,f.tone)
+      for(const [u,f] of [[surface.uniforms.nippleFrameL,shape.left],[surface.uniforms.nippleFrameR,shape.right]])u.value.set(f.cz,f.cosA,f.sinA,f.aniso)
+      for(const [u,f] of [[surface.uniforms.anatomyCreaseL,shape.left],[surface.uniforms.anatomyCreaseR,shape.right]])u.value.set(f.areolaCrease,f.areolaEdge,f.nippleCrease,f.sinP??0)
+    }
     updateCalfRelief(surface.uniforms,m)
     const settings=body.engine==='epic'&&coveredFootDetail(look.footDetail,m.digits)
     if(settings&&settings!==look.footDetail)look={...look,footDetail:settings}
@@ -322,12 +350,13 @@ export async function createFigure(body) {
   function dispose(){
     neck.dispose();illustratedHair?.dispose();anime?.dispose()
     strandShadows?.dispose()
-    tips.dispose();patch=null
+    tips.dispose();anatomy.dispose();patch=null
     detail?.dispose();hands?.dispose();disposeToePlates(mesh);disposeFingerNails(mesh)
     group.removeFromParent();contact.dispose();split?.dispose();geometry.dispose();surface.material.dispose();clay.dispose()
     studio?.dispose();portrait?.dispose();skirt?.dispose();wardrobe?.dispose()
   }
   return {body,group,mesh,geometry,portrait,studio,strandShadows,skirt,wardrobe,surface,
+    get restPositions(){return current?.restPositions},
     preparePortraitFit(){
       if(anime?.group.visible)return eyewear(garmentMeshes(group,current.preview,'eyes'),current.restPositions)
     },

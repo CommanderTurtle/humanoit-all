@@ -1,19 +1,20 @@
 import pkg from '../../package.json' with {type:'json'}
 import {attr,div,h,span,tool,toggle} from './ui.js'
+import {brandIcon} from './nixie/brand.js'
 import {usagePreference,setUsagePreference} from '../platform/web/usage.js'
 
 export function showAbout(){
-  const dialog=attr(h('dialog','window about-window'),{'aria-label':'About Humanoit'})
+  const dialog=attr(h('dialog','window about-window'),{'aria-label':'About humanoit-intosica'})
   const close=()=>dialog.close()
-  const logo=attr(h('img'),{src:'./humanoit.png',width:48,height:48,alt:''})
+  const logo=brandIcon(42)
   const credits=attr(h('a','','Licenses and credits'),{
     href:'./licenses/index.html',target:'_blank',rel:'noopener'
   })
   dialog.append(
-    div('modal-top',h('h2','','About Humanoit'),tool('X','Close dialog',close)),
+    div('modal-top',h('h2','','About humanoit-intosica'),tool('X','Close dialog',close)),
     div('modal-main',
-      div('about-brand',logo,div('',h('strong','','Humanoit Editor'),span('','Version '+pkg.version))),
-      h('p','','Create and animate 3D characters in your browser. Shape faces and bodies, style hair and clothing, and preview motion in one workspace.'),
+      div('about-brand',logo,div('',h('strong','','humanoit-intosica'),span('','Version '+pkg.version))),
+      h('p','','Create and animate 3D characters in your browser. Fork of Humanoit with expanded parametric body, anatomy, and UV controls for game-mod character creation.'),
       div('about-technology',credits)))
   const usage=import.meta.env.MODE==='web'?usagePreference():null
   if(usage!==null){

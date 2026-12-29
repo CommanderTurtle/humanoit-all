@@ -85,7 +85,7 @@ test('The fitted Petite has 42 supported estimates against the survey reference'
   assert.equal(rows.filter((r) => r.value === null && r.delta === null && r.target === null).length, 8)
   assert.ok(mm.every((r) => Number.isFinite(r.value)))
   for (const r of supported) assert.equal(r.delta, r.value - r.target)
-  const expected = {12:1688.47,62:881.14,63:636.43,85:947.30,95:492.55,66:320.08,101:208.35,78:237.75}
+  const expected = {12:1688.47,62:880.22,63:636.43,85:947.30,95:492.55,66:320.08,101:210.30,78:229.35}
   for (const r of mm) if (r.id in expected) assert.ok(Math.abs(r.value - expected[r.id]) < 0.02, r.key)
   const bind = measureSurvey(body, model, { space: 'bind' })
   assert.ok(Math.abs(bind[12] - model.stature * 10) < 0.001)

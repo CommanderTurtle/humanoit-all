@@ -23,8 +23,8 @@ body:has(.pack-message){background:#1c1a18;color:#eee3da}
 .pack-message h1{font-size:1.55rem;line-height:1.2}
 .pack-message p{color:#d9cac1}
 .pack-message button,.pack-message a{font:inherit}
-.pack-message button{background:#ffb492;border:none;color:#271d18;padding:.55rem 1.2rem;border-radius:.5rem;cursor:pointer;margin-right:1rem}
-.pack-message a{color:#ffb492}
+.pack-message button{background:#8b5cf6;border:none;color:#ffffff;padding:.55rem 1.2rem;border-radius:.5rem;cursor:pointer;margin-right:1rem}
+.pack-message a{color:#c4b5fd}
 
 .asset-terms{font-size:12px;border-bottom:1px solid var(--line);margin-bottom:4px}
 .asset-terms summary{cursor:pointer;display:flex;align-items:center;gap:8px;color:var(--sub);padding:9px 7px}

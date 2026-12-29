@@ -78,6 +78,9 @@ export function applySkin4(data) {
   return {skinIndices,skinWeights}
 }
 export const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v))
+// Smooth monotone contact barrier: small moves pass nearly linearly, large ones
+// asymptote smoothly to `room` without ever reversing vertex order.
+export const contact=(push,room)=>push>0&&room>0?push/Math.cbrt(1+(push/room)**3):0
 export function smooth(a,b,x) {
   const u=clamp((x-a)/(b-a),0,1)
   return u*u*(3-2*u)

@@ -18,7 +18,9 @@ export const gluteControls=[
   ['transition','Inner thigh',0,12,'mm','Taper the inside of each upper thigh under the fold.'],
   ['adductor','Thigh fullness',0,16,'mm','Fill the inner thigh below the hem while preserving the leg joints.'],
   ['fold','Fold definition',-100,100,'%','Sharpen or soften the inner crease into the thigh.'],
-  ['gravity','Gravity',-100,100,'%','Change downward loading. Negative values give more support.']
+  ['gravity','Gravity',-100,100,'%','Change downward loading. Negative values give more support.'],
+  ['labia','Labia fullness',-100,200,'%','Change the fullness of the outer labia on this side.'],
+  ['mons','Mons',-100,200,'%','Raise or flatten the soft mound above the vulva. Both sides are averaged at the midline.']
 ].map(([id,label,min,max,unit,tip])=>({id,label,min,max,unit,tip,step:unit==='mm'?.5:1}))
 export const gluteSettings=input=>regionSettings(input,gluteControls)
 const bell=(v,width)=>Math.exp(-((v/width)**2))

@@ -137,7 +137,7 @@ export function bindDialogs(ctx){
     ['Settings','Settings',()=>ctx.preferences(),'⌘,'],
     ['Change body engine','SwitchCamera',()=>ctx.changeEngine()],
     ['Shortcuts and help','CircleHelp',()=>ctx.help(),'?'],
-    ['About humanoit-intosica','Info',showAbout]
+    ['About Humanoit','Info',showAbout]
   ])
   ctx.presetMenu=(anchor,id)=>menu(anchor,[
     ['Open preset','FolderOpen',()=>ctx.loadCard(id)],
@@ -253,6 +253,7 @@ export function bindDialogs(ctx){
       else save('Build animation rig','Join the body and face in Pose → Rigging','Bone',()=>ctx.switchTab('Pose',true,'Rigging'))
     }
     save('Surface model','OBJ mesh with current pose','Box',send('obj'))
+    save('USDZ model','Static USDZ with current pose for Blender and Apple AR','Box',send('usdz'))
     if(ctx.clothing?.instances().length)main.append(info('GLB exports include visible clothing with up to four skin weights per vertex. Live cloth stays in Humanoit.'))
     if(ctx.s.engine==='epic'){
       main.append(titleRow('Creator state'))
@@ -282,6 +283,7 @@ export function bindDialogs(ctx){
     save('Measurements','CSV with active pins, targets, fits and slider bounds','FileSpreadsheet',send('csv'))
     save('Viewport image','PNG of the current camera view','Camera',()=>ctx.capture())
     save('Character sheet','PNG with front, three-quarter, left and back views at one scale','Columns2',()=>ctx.characterSheet())
+    save('Turntable video','4-second WebM of the current view, camera rotating','RotateCcw',send('video'))
     main.append(info('Use the editable project to keep the full rig, imported sources and wardrobe settings.'))
   }
   ctx.events=()=>{

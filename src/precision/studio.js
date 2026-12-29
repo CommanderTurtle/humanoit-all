@@ -435,7 +435,7 @@ function header(){
     try{download(faceJSON(doc),doc.name+'.face.json','application/json')}
     catch(e){notify(e.message)}
   })
-  const brand=div('brand',attr(h('span','brand-icon','🦄'),{'aria-hidden':'true'}),'humanoit-intosica',span('','Face Studio'))
+  const brand=div('brand',attr(h('span','brand-icon','🦄'),{'aria-hidden':'true'}),'Humanoit',span('','Face Studio'))
   title.onchange=()=>{doc.name=title.value.trim()||'Untitled face';update()}
   const preset=faceSelect('Base identity',{...head.presets,...head.nativePresets},selectedPreset(doc.head),v=>{
     if(head.presets[v]?.settings||allPresets[doc.head.recipe]?.settings||allPresets[doc.head.preset]?.settings){

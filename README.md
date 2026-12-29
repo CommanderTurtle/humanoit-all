@@ -1,6 +1,6 @@
-<h1 align="center">🦄 humanoit-intosica</h1>
+<h1 align="center">🦄 humanoit-all</h1>
 
-<p align="center">A character-creation fork of <a href="https://github.com/azakhary/humanoit">Humanoit</a> focused on game-mod–ready parametric anatomy, realistic breast &amp; surface sculpting, stretch-compensated UVs, and posture refinement—without needing Blender.</p>
+<p align="center">A character-creation fork of <a href="https://github.com/azakhary/humanoit">Humanoit</a> that carries the community work of <a href="https://github.com/intosica/humanoit-intosica">intosica</a> (game-mod–ready parametric anatomy, realistic breast &amp; surface sculpting, stretch-compensated UVs, posture refinement) and <a href="https://github.com/caneraktandmr-dot/humanoit">caneraktandmr-dot</a> (Studio+ tools, a BDO-style creator shell, expression-driven acting and local-LLM character chat)—without needing Blender.</p>
 
 <div align="center">
 
@@ -14,9 +14,9 @@
 
 </div>
 
-## What makes `humanoit-intosica` different from upstream Humanoit
+## What makes `humanoit-all` different from upstream Humanoit
 
-`humanoit-intosica` builds on upstream Humanoit's browser-based Three.js character, hair, and pattern-clothing editor with a dedicated focus on **high-control parametric body and anatomy sculpting for external game mods** (e.g., Unreal, Unity, Blender, Skyrim/SSE workflows) directly inside the browser:
+`humanoit-all` builds on upstream Humanoit's browser-based Three.js character, hair, and pattern-clothing editor with a dedicated focus on **high-control parametric body and anatomy sculpting for external game mods** (e.g., Unreal, Unity, Blender, Skyrim/SSE workflows) directly inside the browser, plus the community Studio+ and chat tooling described in section 7:
 
 ### 1. Rebuilt Parametric Breast & Torso Shaping (`src/epic/breasts.js`, `src/epic/breast-physics.js`)
 - **Unified $C^2$-smooth teardrop deformer (`Size` up to `300%`)**: replaces the split/mesa profile with a single continuously curved teardrop surface featuring upper-pole tapering, a full semicircular lower pole, a curved inframammary U-arc, asymmetric outward/medial ribcage rounding, and an anatomical axillary/deltoid fade (keeping arm drag ≤ 0.2 mm and eliminating boxy front silhouettes and self-intersections across all slider limits).
@@ -40,8 +40,17 @@
 ### 5. Upper-Body Posture, Wrist Contour & Head/Neck Proportions (`src/epic/upper-body.js`, `src/epic/posture.js`, `src/epic/proportions.js`)
 - Always-active thoracic/shoulder-blade posture easing and collarbone opening in Dynamic standing playback, smoothed dorsal/palmar wrist transition, independent `Head size` (`headScale`), `Upper neck width` (`neckTop`), and `Neck length` (`neckLength`) sliders, and soft-porcelain toe curl fix.
 
-### 6. `humanoit-intosica` Purple/Violet UI Rebrand
+### 6. Purple/Violet UI Rebrand
 - Rebranded interface with a cohesive **purple/violet dark theme** (`#7C3AED` / `#6D28D9` / `#A78BFA` / `#C4B5FD`) and **🦄** unicorn icon & favicon across all editor views.
+
+### 7. Studio+, creator shell, acting and chat (`src/app/character-studio.js`, `src/app/bdo-shell.js`, `services/portrait-acting-studio.mjs`)
+- **Character Studio**: prompt-to-shape sculpting, A/B compare of two character states, image-palette driven colour picking, a 3D lineup preview and shareable character-card JSON, plus a Forma bridge and saved favourite recipes.
+- **Mesh/UV inspector** for reading the live mesh, UV islands and rig ids behind an edit.
+- **AI 3D Lab** and **AI Pose Gallery** clients for reference-driven posing, wired into the editor pose bridge.
+- **BDO-style creator shell**: theme switcher, cinematic photo mode (<kbd>F9</kbd>, Turkish/English labels), categorized pose library and copyable preset links. See [docs/bdo-creator.md](docs/bdo-creator.md).
+- **Portrait Acting**: expression takes from a live acting track (or an offline mock) mapped onto face blendshapes, with emotion-based facial expressions and idle animations during conversation.
+- **Character chat** against any OpenAI-compatible endpoint, `http://localhost:11434/v1/chat/completions` (Ollama) included, so answers can stay local.
+- **Turntable video** (4-second WebM) and **static USDZ** exports next to the existing GLB/OBJ paths.
 
 ---
 
@@ -69,4 +78,6 @@ npm run build:web
 
 ## Upstream Attribution & License
 
-`humanoit-intosica` is a fork of **[Humanoit](https://github.com/azakhary/humanoit)**, originally created by **Avetis Zakharyan** and released under the [MIT License](LICENSE). All upstream copyright notices, MIT license terms, and third-party notices in [LICENSES.md](LICENSES.md) are preserved intact.
+`humanoit-all` is a fork of **[Humanoit](https://github.com/azakhary/humanoit)**, originally created by **Avetis Zakharyan** and released under the [MIT License](LICENSE). All upstream copyright notices, MIT license terms, and third-party notices in [LICENSES.md](LICENSES.md) are preserved intact.
+
+Sections 1–6 come from **[intosica/humanoit-intosica](https://github.com/intosica/humanoit-intosica)**; section 7 comes from **[caneraktandmr-dot/humanoit](https://github.com/caneraktandmr-dot/humanoit)**. Both are MIT-licensed community forks of the same upstream, and their commit history is kept in this branch so authorship stays with the original contributors.

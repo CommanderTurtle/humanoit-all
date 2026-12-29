@@ -9,7 +9,7 @@ import {preference} from './preferences.js'
 import {download,slug} from './ui.js'
 import {assemblyProjectFiles} from './storage.js'
 import {zipSync,strToU8} from 'fflate'
-import {capture} from './photo.js'
+import {capture,captureVideo} from './photo.js'
 import {hasConversion} from '../character/compatibility.js'
 const jsonOnly=()=>import.meta.env?.HUMANOIT_PROFILE_ONLY&&!hasConversion('normals')
 import {measurementRows} from './measurement-report.js'
@@ -31,7 +31,6 @@ export function measurements(ctx){
     rows.push([row.group,row.label,row.unit,row.target,row.fitted,row.value,row.min,row.max,row.readOnly])
   return rows.map(r=>r.map(quote).join(',')).join('\r\n')+'\r\n'
 }
-
 // The editor accepts projects up to 256 MB. Two GLBs plus facial curves
 // can cross that limit even when the editable project itself is small.
 // Pack only the already-filtered assembly files. Leave room for ZIP headers,
@@ -45,7 +44,7 @@ export function placeAssemblyProject(files,project){
 }
 
 export async function exportAsset(ctx,kind,save=download,{names=preference('boneNames'),textures=true,hair,cards}={}){
-  if(!isCharacterFile(kind)&&!['glb','obj','assembly','animation','game','csv','maps','faceMaps','faceCurves'].includes(kind))
+  if(!isCharacterFile(kind)&&!['glb','obj','assembly','animation','game','csv','maps','faceMaps','faceCurves','video','usdz'].includes(kind))
     throw Error('Unsupported export format.')
   const notice=characterNotice(ctx.runtime?.root,ctx.s,kind)
   if(notice&&!await confirmExport(notice))return false
@@ -79,6 +78,11 @@ async function exportStill(ctx,kind,download,names,textures,hair,cards){
     const file=await writeCharacterFile(ctx,kind)
     return download(file.bytes,name+file.suffix,file.type)
   }
+  if(kind==='video'){
+    const video=await captureVideo(ctx)
+    ctx.notify('Turntable video recorded (4 seconds).')
+    return download(video,name+'-turntable.webm','video/webm')
+  }
   if(kind==='csv')return download(measurements(ctx),name+'.csv','text/csv')
   if(kind==='faceCurves'){
     const {faceCurveFiles}=await import('../studio/face-curves.js')
@@ -95,6 +99,15 @@ async function exportStill(ctx,kind,download,names,textures,hair,cards){
   const {glb,obj}=await import('../studio/rig-export.js')
   const {withBakedHair}=await import('../hair-studio/bake.js')
   return withBakedHair(ctx,async()=>{
+    if(kind==='usdz'){
+      const bytes=await glb(ctx.stage,name,ctx.resolution,null,posedOptions)
+      const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js')
+      const {USDZExporter}=await import('three/addons/exporters/USDZExporter.js')
+      const parsed=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'')
+      const archive=await new USDZExporter().parse(parsed.scene)
+      ctx.notify('Static USDZ exported with the current pose. Rigging stays in the GLB export.')
+      return download(archive,name+'.usdz','model/vnd.usdz+zip')
+    }
     if(kind==='obj')return download(await obj(ctx.stage,name,s),name+'.obj','text/plain')
     if(kind==='assembly'){
       const {archive,hasProject,nested}=await packAssembly(ctx,options)

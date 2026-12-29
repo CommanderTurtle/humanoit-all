@@ -175,8 +175,8 @@ export function launcher({closed=false,open,graphicsOption}){
   const actions={recent,templates,browser:library,folder:directory}
   const aside=h('aside','pg-welcome-aside',
     div('pg-welcome-brand',brandIcon(38),
-      span('pg-welcome-brand-text',span('pg-welcome-brand-name','humanoit-intosica',versionLabel()),span('pg-welcome-brand-sub','Character editor'))),
-    button('About humanoit-intosica',showAbout,'Info','link about-link'),
+      span('pg-welcome-brand-text',span('pg-welcome-brand-name','Humanoit',versionLabel()),span('pg-welcome-brand-sub','Character editor'))),
+    button('About Humanoit',showAbout,'Info','link about-link'),
     div('pg-welcome-start',span('pg-welcome-section-label','Start'),
       start('New Project','Start with a fresh character','FilePlus2',()=>run(create),true),
       start('Open Project','Browse for a .humanoit file','FileBox',()=>run(()=>pickFile(projectTypes))),

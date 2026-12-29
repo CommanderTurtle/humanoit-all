@@ -90,7 +90,7 @@ async function prepareLocalCharacter(){
     panel.className='pack-message'
     panel.innerHTML=`<span class="brand-icon" aria-hidden="true" style="font-size:40px;width:44px;height:44px">🦄</span>
       <h1>Local character data required</h1>
-      <p>This edition of humanoit-intosica needs a licensed character pack. The pack is stored separately from the editor.</p>
+      <p>This edition of Humanoit needs a licensed character pack. The pack is stored separately from the editor.</p>
       <p>Choose Set up packages to download missing character files.</p>
       <button type="button">Try again</button> <a href="./licenses/index.html">Licenses and credits</a>`
     const retry=panel.querySelector('button')

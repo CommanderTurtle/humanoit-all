@@ -226,7 +226,37 @@ export function headPanel(ctx){
       }catch(e){anatomySetup.textContent=e.message}
       finally{install.disabled=false}
     },'Download','secondary fill')
-    const panel=div('param-body',div('pad stack',titleRow('Preview expression'),presets,target.root,ctx.eyes.control),
+    const actingStatus=info('Portrait Acting: bir ifade seç, sonuç yüze uygulansın. Companion kapalıyken örnek (mock) yanıt döner.')
+    const actingRow=div('chip-grid')
+    for(const [value,label] of [['smile','Gülümse'],['talk','Konuş'],['surprise','Şaşır'],['angry','Kızgın'],['neutral','Nötr']]){
+      const b=button(label,async()=>{
+        actingStatus.textContent='İfade hazırlanıyor…'
+        try{
+          const {localFetch}=await import('../platform/companion.js')
+          const {createBlendshapePlayer,humanoitExpressionValues}=await import('../face/portrait-acting-adapter.js')
+          const response=await localFetch('portrait-acting','/api/portrait-acting',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expression:value})})
+          if(!response.ok)throw Error('HTTP '+response.status)
+          const sequence=await response.json()
+          const player=createBlendshapePlayer(sequence)
+          const applyFrame=(at,phase)=>ctx.edit(s=>{s.head.expression={...humanoitExpressionValues(player.getExpressionAt(at))};s.head.rawExpression={}},phase,{panel:true})
+          if(player.frameCount>3&&player.duration>0){
+            actingStatus.textContent=(sequence.mock?'Örnek (mock)':'Canlı')+' iz oynatılıyor: '+label
+            const step=1000/Math.max(1,player.fps),started=performance.now()
+            const timer=setInterval(()=>{
+              const at=(performance.now()-started)/1000
+              if(at>=player.duration){clearInterval(timer);applyFrame(player.duration,'commit');actingStatus.textContent=(sequence.mock?'Örnek (mock)':'Canlı')+' ifade uygulandı: '+label}
+              else applyFrame(at,'drag')
+            },step)
+          }else{
+            applyFrame(player.duration/2,'commit')
+            actingStatus.textContent=(sequence.mock?'Örnek (mock)':'Canlı')+' ifade uygulandı: '+label
+          }
+        }catch(e){actingStatus.textContent='İfade uygulanamadı: '+e.message}
+      },'','chip')
+      actingRow.append(b)
+    }
+    const acting=section(ctx,'Portrait Acting',[actingRow,actingStatus],true)
+    const panel=div('param-body',div('pad stack',titleRow('Preview expression'),presets,target.root,ctx.eyes.control,acting),
       fidelitySwitch(ctx),
       fidelity&&section(ctx,'Facial performance',[
         info('Side controls add to the broader expression. Lip seal brings the lips together until the opening exceeds their reach.'),

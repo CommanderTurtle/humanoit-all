@@ -8,4 +8,4 @@ export const brandIcon=(size=22)=>{
   return el
 }
 export const versionLabel=()=>h('small','pg-brand-version',version)
-export const editorName=()=>h('strong','pg-brand-name','humanoit-intosica',brandIcon(18),versionLabel())
+export const editorName=()=>h('strong','pg-brand-name','Humanoit',brandIcon(18),versionLabel())

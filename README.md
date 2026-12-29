@@ -76,6 +76,16 @@ npm run build:web
 
 ---
 
+## Possible future direction: Blood kernels
+
+Nothing is ported yet; the JavaScript in this repository stays the source of truth. [Blood](https://github.com/anomalyco/blood) is a young compiled language that builds native code and WebAssembly, and one geometry kernel was trialled against it: the chest tangent-plane rasterizer `formGrid` in [`src/epic/breast-form.js`](src/epic/breast-form.js). A Blood port produces the same grid as this code cell for cell (every filled cell, its winning triangle and its barycentrics, to f32 rounding) while taking **2.1× to 2.3× less time as a `wasm32` module in V8** and **2.8× to 3.6× less as a native build**, over patches of 12,800 to 180,000 triangles.
+
+The duel lives in a sibling checkout, `blood-pilot/` (kept out of this repository): `blood build formgrid.main -o pilot && ./pilot 150 101 grid.txt`, then `node pilot-harness.mjs 150 101 grid.txt` for the JavaScript half and the correctness gate, and `node wasm-harness.mjs 150` for the module V8 would run. Before this earns a place in the editor, profile a real character rebuild — that kernel is the cheap setup pass, not the cost of a slider drag.
+
+What it costs to try: `wasm32` builds are single-threaded (`Tasks.width() == 1`), builds need Clang 16+ and `wasm-ld` from `lld`, Blood is pre-alpha (`0.0.26`, no back-compat promise before 1.0), and rendering, shaders and the UI stay JavaScript either way. Blood's own WebAssembly benchmark leaves its speed numbers out until they are measured again, so the figures above are ours on this machine, not an upstream claim.
+
+---
+
 ## Upstream Attribution & License
 
 `humanoit-all` is a fork of **[Humanoit](https://github.com/azakhary/humanoit)**, originally created by **Avetis Zakharyan** and released under the [MIT License](LICENSE). All upstream copyright notices, MIT license terms, and third-party notices in [LICENSES.md](LICENSES.md) are preserved intact.

@@ -182,6 +182,8 @@ for (let i = 0; i < dump.length; i++) {
   max = Math.max(max, Math.abs(parsed - dump[i]))
 }
 console.log(`match  floats=${dump.length} differing=${diff} max_abs_delta=${max.toExponential(2)} unparsed=${bad} contacts=${declared}`)
-// Bit-exact is the bar; FMA contraction in a native build is the one place it
-// can legitimately slip, so the size of any slip is the number that is gated.
+// Bit-exact is the bar, and the residual is measured, not assumed away: neither
+// tissue binary emits vfmadd (objdump counts 0 in both) and a BLOOD_CPU=generic
+// rebuild dumps byte-identical particles, so any slip here is V8-vs-native
+// rounding order amplified through the substep chain - only its size is gated.
 process.exitCode = bad || max > 1e-12 ? 1 : 0

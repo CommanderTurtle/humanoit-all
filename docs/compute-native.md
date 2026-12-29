@@ -68,9 +68,11 @@ Kernel ids and field ids are documented next to each builder in
   restores and node tests keep the JavaScript path (the stream is page-only).
 - `patches()` (breasts.js) warms `patch.grid` per fitted mesh; whoever
   answers first - engine or the synchronous builder - keeps the patch.
-- `nativeArmSections` serves batch callers; the synchronous interactive
-  rebuild chain stays JavaScript on purpose: the round trip (~6 ms at 90k
-  vertices) exceeds the 1.2 ms JavaScript kernel it would replace.
+- `nativeArmSections` is the engine endpoint for the arm warp; no shipped
+  call site uses it yet, on purpose: the synchronous interactive rebuild
+  chain would pay a ~6 ms round trip (90k vertices) to replace a 1.2 ms
+  JavaScript kernel. The right first callers are the async batch loops -
+  the iterative appearance solve and lineup/bake previews.
 
 Measured round trips on a 24-core box, loopback, warm engine: grid 2.3 ms
 (n=150) / 5.8 ms (n=300); arms 6.0 ms (90k vertices); tissue 0.33 ms per

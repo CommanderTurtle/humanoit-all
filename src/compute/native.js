@@ -115,8 +115,10 @@ export async function nativeFormGrid(data,center,sign){
 // Fill `patch.grid` when the engine answers first; the synchronous JavaScript
 // path fills it the same way if the engine never shows up.
 export function warmFormGrid(data,patch){
-  ready().then(on=>on&&nativeFormGrid(data,patch.center,patch.sign))
-    .then(grid=>{if(grid&&!patch.grid)patch.grid=grid}).catch(()=>{})
+  const {center,sign}=patch // the grid is keyed on these; re-check on arrival
+  ready().then(on=>on&&nativeFormGrid(data,center,sign))
+    .then(grid=>{if(grid&&!patch.grid&&patch.center===center&&patch.sign===sign)patch.grid=grid})
+    .catch(()=>{})
 }
 
 // The arm profile warp. The shipped rule warps joints by name matching, and

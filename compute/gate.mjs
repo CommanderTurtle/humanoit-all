@@ -25,6 +25,11 @@ const mine=!process.argv.includes('--attached')
 let child
 if(mine){
   if(!existsSync(binary)){console.error('build first: npm run compute:build');process.exit(2)}
+  // Compare against the engine this file starts. Something else on the port -
+  // an editor's engine, a binary from before a rebuild - silently answers for
+  // the gate, so the port must be free or the run must be --attached.
+  const busy=await fetch('http://127.0.0.1:'+port+'/status',{signal:AbortSignal.timeout(1000)}).then(r=>r.ok).catch(()=>false)
+  if(busy){console.error('port '+port+' already answers; stop npm run compute first, choose HUMANOIT_COMPUTE_PORT, or pass --attached');process.exit(2)}
   child=spawn(binary,[],{env:{...process.env,HUMANOIT_COMPUTE_PORT:port},stdio:'ignore'})
   await new Promise(resolve=>setTimeout(resolve,300))
 }
@@ -232,6 +237,66 @@ for(const n of [150,300]){
       `max_pos_delta=${worst.toExponential(2)} max_vel_delta=${worstVel.toExponential(2)}`)
     console.log(`     round trip 600 frames: median ${med(times).toFixed(2)} ms`)
   }
+}
+// ------------------------------------------------------------- stream adopt --
+// The interactive path: cageMotion streams every playback frame through the
+// engine and adopts the answer, re-anchoring its `last` to the answer's
+// state-time. Latency may change *when* an answer lands, never where the
+// state lands - so each streamed snapshot is compared, by the state-time it
+// carries, against a pure-JavaScript twin in three regimes: answers on time,
+// answers always late, and the latency clearing mid-playback (re-lock).
+{
+  const jointNames=['hips','spine_03','spine_04','spine_05','neck_01','head']
+  const J=jointNames.length,driver=jointNames.indexOf('spine_04')
+  globalThis.window={} // soft-body.js streams where a window exists, as in the tab
+  const cage=s=>makeCage({apex:new Vector3(0.055*s,1.20,0.10),normal:new Vector3(0,0,1),
+    tangent:new Vector3(1,0,0),width:0.075,height:0.095,depth:0.055,points:[],sign:s,
+    mu:550,damping:6,support:0.05,gravity:9.81})
+  const mk=()=>{const r={rotations:new Float32Array(4*J),joints:new Float32Array(3*J)}
+    for(let j=0;j<J;j++)r.rotations[4*j+3]=1
+    return {rest:r,cages:[cage(1),cage(-1)]}}
+  const sway=(r,t)=>{
+    const q=new Quaternion().setFromAxisAngle(new Vector3(0.22,0.95,0.21).normalize(),0.35*Math.sin(t*2.1))
+    q.toArray(r.rotations,4*driver)
+    for(let j=0;j<J;j++){r.joints[3*j]=0.01*Math.sin(t*3+j);r.joints[3*j+1]=1+j*0.12;r.joints[3*j+2]=0.02*Math.cos(t*2)}
+    return {rotations:r.rotations,joints:r.joints,positions:new Float32Array(30)}
+  }
+  const nodes=a=>{const o=[];for(let c=0;c<2;c++)for(let i=6+3*(1+81*c+27);i<6+3*(1+81*c+81);i++)o.push(a[i]);return o}
+  const nap=ms=>new Promise(r=>setTimeout(r,ms))
+  const realFetch=globalThis.fetch; let delayMs=0
+  globalThis.fetch=(url,init)=>String(url).includes('/compute/tissue') // simulate a stall:
+    ?nap(delayMs).then(()=>realFetch(url,init))                         // answers 25 ms late
+    :realFetch(url,init)
+  const run=async switchAt=>{
+    const {rest:rS,cages:cS}=mk(); const st=cageMotion({jointNames},rS,cS,'spine_04')
+    globalThis.HUMANOIT_COMPUTE_NATIVE='off' // the twin integrates in JavaScript alone
+    const {rest:rJ,cages:cJ}=mk(); const js=cageMotion({jointNames},rJ,cJ,'spine_04')
+    delete globalThis.HUMANOIT_COMPUTE_NATIVE
+    st.apply(sway(rS,0),0,true); js.apply(sway(rJ,0),0,true); await nap(120) // seek settles first
+    const ref=new Map(),key=s=>s[0].toFixed(9) // snapshots carry their state-time
+    const cap=()=>{const s=js.snapshot();if(s)ref.set(key(s),nodes(s))}
+    cap()
+    let worst=0,matched=0,tail=0
+    for(let k=1;k<=300;k++){
+      if(switchAt>0&&k===switchAt)delayMs=0 // the jitter clears; the stream must re-lock
+      const t=k/60
+      st.apply(sway(rS,t),t,false); js.apply(sway(rJ,t),t,false); cap()
+      await nap(6); cap()
+      const s=st.snapshot(),want=ref.get(key(s))
+      if(want){matched++;let w=0;const now=nodes(s)
+        for(let i=0;i<want.length;i++)w=Math.max(w,Math.abs(now[i]-want[i]))
+        worst=Math.max(worst,w)
+        if(switchAt>0&&k>switchAt+10)tail=Math.max(tail,w)}
+    }
+    return {matched,worst,tail:switchAt>0?tail:worst}
+  }
+  for(const [mode,switchAt,limit,label] of [[0,-1,1e-9,''],[25,-1,2e-3,'late answers'],[25,150,1e-9,'latency clears']]){
+    delayMs=mode
+    const r=await run(switchAt)
+    check(`tissue stream adopt vs JavaScript${label?' ('+label+')':''}`,r.matched>280&&r.tail<limit,
+      `matched=${r.matched}/300 worst=${r.worst.toExponential(2)} tail=${r.tail.toExponential(2)}`)
+  }
+  globalThis.fetch=realFetch; delete globalThis.window
 }
 
 if(child)child.kill()

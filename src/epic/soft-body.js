@@ -259,11 +259,11 @@ export function cageMotion(body,rest,cages,joint){
       })
     })
   }
-  function nativeSend(substeps,step,settle,final,at){
+  function nativeSend(substeps,step,settle,final,at,state){
     if(nativeOff)return
     const slot={answer:null,final,at} // `at` is the pose-and-time the answer
     flight=slot                       // describes, so adopting it can put
-    nativeTissueFrame(cages,packState(),substeps,step,settle)// last/lastQ/lastT back on state-time
+    nativeTissueFrame(cages,state||packState(),substeps,step,settle)// last/lastQ/lastT back on state-time
       .then(a=>{if(a)slot.answer=a;else if(flight===slot)nativeOff=true})
       .catch(()=>{if(flight===slot)nativeOff=true})
   }
@@ -272,6 +272,7 @@ export function cageMotion(body,rest,cages,joint){
     t.copy(root).applyQuaternion(q).negate().add(translation.fromArray(frame.joints,3*driver))
     const elapsed=time-last,dt=Math.abs(elapsed)
     adoptedFrame=false
+    let aq=null,at2=null // the adopted frame's pose, for the binding transfer below
     if(last===undefined||seek||dt>.15||t.distanceTo(lastT)>.45||q.angleTo(lastQ)>.65||dir&&dir*elapsed<0){
       system.reset(q,t)
       dir=0
@@ -292,6 +293,7 @@ export function cageMotion(body,rest,cages,joint){
         if(arrived.answer){
           adopt(arrived.answer,arrived.final)
           last=arrived.at.time;lastQ.copy(arrived.at.q);lastT.copy(arrived.at.t)
+          aq=arrived.final.rotation;at2=arrived.final.translation
           adoptedFrame=true
         } // else: the answer is late; the JavaScript path below integrates.
       }
@@ -300,10 +302,21 @@ export function cageMotion(body,rest,cages,joint){
         rotation:new Quaternion().slerpQuaternions(lastQ,q,j/count),
         translation:new Vector3().lerpVectors(lastT,t,j/count),
       })
+      // Snapshot before the JavaScript fallback integrates: the request's
+      // state must be the state its substeps start from (`last`), not what
+      // the local fallback has already moved on to. Shipping the post-step
+      // state makes every adopted answer one extra substep ahead of `at`.
+      const sendState=streaming?packState():null
       if(!adoptedFrame)for(const {rotation:r,translation:v} of substeps)system.step(follow/count,r,v)
-      if(streaming)nativeSend(substeps,follow/count,false,substeps[count-1],{time,q:q.clone(),t:t.clone()})
+      if(streaming)nativeSend(substeps,follow/count,false,substeps[count-1],{time,q:q.clone(),t:t.clone()},sendState)
     }
-    for(let i=0;i<cages.length;i++)transfer(cages[i],frame.positions,sim[i].offsets(),q,t,false)
+    // transfer() subtracts each binding's upright offset rotated into the
+    // pose it is handed, so it must be given the pose the state it reads was
+    // written at - the adopted frame's, not the current one. The offsets are
+    // one frame behind exactly as often as the state is; handing it the live
+    // q would smear a rotating torso's worth of rotation across them.
+    const bq=aq||q,bt=at2||t
+    for(let i=0;i<cages.length;i++)transfer(cages[i],frame.positions,sim[i].offsets(),bq,bt,false)
     if(!adoptedFrame){last=time;lastQ.copy(q);lastT.copy(t)}
   }
   // A contact track can restore the state immediately before a sample.

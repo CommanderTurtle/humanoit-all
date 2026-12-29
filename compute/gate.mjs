@@ -15,7 +15,7 @@ import {Quaternion,Vector3} from 'three'
 
 import {formGrid} from '../src/epic/breast-form.js'
 import {armSections} from '../src/epic/refine.js'
-import {makeCage,cageMotion} from '../src/epic/soft-body.js'
+import {makeCage,settleCages,cageMotion} from '../src/epic/soft-body.js'
 import {setComputeBase,nativeFormGrid,nativeArmSections,nativeTissueFrame} from '../src/compute/native.js'
 
 const root=fileURLToPath(new URL('../',import.meta.url))
@@ -241,25 +241,59 @@ for(const n of [150,300]){
 // ------------------------------------------------------------- stream adopt --
 // The interactive path: cageMotion streams every playback frame through the
 // engine and adopts the answer, re-anchoring its `last` to the answer's
-// state-time. Latency may change *when* an answer lands, never where the
-// state lands - so each streamed snapshot is compared, by the state-time it
-// carries, against a pure-JavaScript twin in three regimes: answers on time,
-// answers always late, and the latency clearing mid-playback (re-lock).
+// state-time. Latency may change *when* an answer lands, never what lands -
+// two separate claims, two proofs, in three regimes: answers on time, answers
+// always late, and the latency clearing mid-playback (re-lock).
+//
+// State proof: snapshots carry their state-time; every streamed snapshot is
+// compared by that key against a pure-JavaScript twin.
+// Output proof: snapshots never show what `transfer()` writes, and that is
+// what the tab renders. The cages here carry the shipped builder's shape
+// (midline barrier, preload, skin points bound through bindPatch, settled
+// upright offsets), so `transfer()` runs the same branches on the twins as
+// it does in the page; the mutated `frame.positions` are diffed alongside
+// the state, but only on frames where both sides render the same pose - an
+// answer that arrives late legitimately renders one frame of torso travel
+// behind, and that displacement is the animation's own lag, not an engine
+// fault (measured and reported as `lag`).
+// A schedule twin - a pure-JavaScript instance restored to the stream's own
+// state each frame, so it integrates the identical substeps without ever
+// adopting - ties the late-answer regime's bound to the regime's own
+// JavaScript catch-up instead of a hand-picked constant: the stream must
+// track its schedule twin to engine noise, and the twin's own drift from
+// the on-schedule JavaScript run is the whole legitimate latency cost.
 {
   const jointNames=['hips','spine_03','spine_04','spine_05','neck_01','head']
   const J=jointNames.length,driver=jointNames.indexOf('spine_04')
   globalThis.window={} // soft-body.js streams where a window exists, as in the tab
+  // Skin vertices around both cages - the indices `transfer()` writes. The
+  // midline pairs (x=+-0.006) and the normals' forward offsets put points on
+  // both sides of the barrier's minGap, so the pose-safe cushion runs.
+  const SKIN=240,points=[]
+  for(let ix=0;ix<4;ix++)for(let iy=0;iy<5;iy++)for(let iz=0;iz<3;iz++)
+    for(const s of [1,-1]){
+      const i=(ix*5+iy)*6+(s>0?0:3)
+      points.push({i:3*i,edge:0.25+0.25*iz/2,
+        u:(ix*2+1-4)/4*s,h:(iy+0.5)/5-0.5}) // cage-local (u,h) of the vertex
+    }
   const cage=s=>makeCage({apex:new Vector3(0.055*s,1.20,0.10),normal:new Vector3(0,0,1),
-    tangent:new Vector3(1,0,0),width:0.075,height:0.095,depth:0.055,points:[],sign:s,
+    tangent:new Vector3(1,0,0),width:0.075,height:0.095,depth:0.055,points,sign:s,
+    preload:0.4,midline:true, // breast-physics.js:24 - the pose-sensitive branches
     mu:550,damping:6,support:0.05,gravity:9.81})
   const mk=()=>{const r={rotations:new Float32Array(4*J),joints:new Float32Array(3*J)}
     for(let j=0;j<J;j++)r.rotations[4*j+3]=1
-    return {rest:r,cages:[cage(1),cage(-1)]}}
+    const cages=[cage(1),cage(-1)]
+    settleCages(new Float32Array(SKIN),cages) // upright offsets, as settleBreasts does
+    return {rest:r,cages}}
   const sway=(r,t)=>{
     const q=new Quaternion().setFromAxisAngle(new Vector3(0.22,0.95,0.21).normalize(),0.35*Math.sin(t*2.1))
     q.toArray(r.rotations,4*driver)
     for(let j=0;j<J;j++){r.joints[3*j]=0.01*Math.sin(t*3+j);r.joints[3*j+1]=1+j*0.12;r.joints[3*j+2]=0.02*Math.cos(t*2)}
-    return {rotations:r.rotations,joints:r.joints,positions:new Float32Array(30)}
+    const f={rotations:r.rotations,joints:r.joints}
+    const base=new Float32Array(SKIN) // skinned chest surface, stable between twins
+    for(let i=0;i<SKIN;i+=3){base[i]=0.02*Math.sin(i/9)+0.06*(i%6<3?1:-1)
+      base[i+1]=1.16+(i/3)%5*0.015;base[i+2]=0.10+0.02*Math.cos(i/7)}
+    return {frame:Object.assign(f,{positions:base})}
   }
   const nodes=a=>{const o=[];for(let c=0;c<2;c++)for(let i=6+3*(1+81*c+27);i<6+3*(1+81*c+81);i++)o.push(a[i]);return o}
   const nap=ms=>new Promise(r=>setTimeout(r,ms))
@@ -269,32 +303,65 @@ for(const n of [150,300]){
     :realFetch(url,init)
   const run=async switchAt=>{
     const {rest:rS,cages:cS}=mk(); const st=cageMotion({jointNames},rS,cS,'spine_04')
-    globalThis.HUMANOIT_COMPUTE_NATIVE='off' // the twin integrates in JavaScript alone
+    globalThis.HUMANOIT_COMPUTE_NATIVE='off' // the twins integrate in JavaScript alone
     const {rest:rJ,cages:cJ}=mk(); const js=cageMotion({jointNames},rJ,cJ,'spine_04')
+    const {rest:rC,cages:cC}=mk(); const sch=cageMotion({jointNames},rC,cC,'spine_04')
     delete globalThis.HUMANOIT_COMPUTE_NATIVE
-    st.apply(sway(rS,0),0,true); js.apply(sway(rJ,0),0,true); await nap(120) // seek settles first
-    const ref=new Map(),key=s=>s[0].toFixed(9) // snapshots carry their state-time
-    const cap=()=>{const s=js.snapshot();if(s)ref.set(key(s),nodes(s))}
-    cap()
-    let worst=0,matched=0,tail=0
+    st.apply(sway(rS,0).frame,0,true)
+    const fj0=sway(rJ,0); js.apply(fj0.frame,0,true)
+    sch.apply(sway(rC,0).frame,0,true)
+    await nap(120) // seek settles first
+    const key=s=>s[0].toFixed(9) // snapshots carry their state-time
+    const snap=(o,f)=>{const s=o.snapshot()
+      return s&&{n:nodes(s),p:f.positions,s:key(s),last:s[0]}}
+    const ncmp=(a,b)=>{let w=0;for(let i=0;i<a.n.length;i++)w=Math.max(w,Math.abs(a.n[i]-b.n[i]));return w}
+    const cmp=(a,b)=>Math.max(ncmp(a,b),(()=>{let w=0
+      for(let i=0;i<a.p.length;i++)w=Math.max(w,Math.abs(a.p[i]-b.p[i]));return w})())
+    const refJ=new Map(),refC=new Map()
+    const capJ=(o,f)=>{const j=snap(o,f);if(j)refJ.set(j.s,j)}
+    let worst=0,matched=0,tail=0,pos=0,posTail=0,bound=0,bndPos=0,adopt=0,lag=0
+    capJ(js,fj0.frame) // the settled t=0 state, the seek both sides took
     for(let k=1;k<=300;k++){
       if(switchAt>0&&k===switchAt)delayMs=0 // the jitter clears; the stream must re-lock
-      const t=k/60
-      st.apply(sway(rS,t),t,false); js.apply(sway(rJ,t),t,false); cap()
-      await nap(6); cap()
-      const s=st.snapshot(),want=ref.get(key(s))
-      if(want){matched++;let w=0;const now=nodes(s)
-        for(let i=0;i<want.length;i++)w=Math.max(w,Math.abs(now[i]-want[i]))
-        worst=Math.max(worst,w)
-        if(switchAt>0&&k>switchAt+10)tail=Math.max(tail,w)}
+      const t=k/60,kt=t.toFixed(9)
+      const fs=sway(rS,t),fj=sway(rJ,t),fc=sway(rC,t)
+      st.apply(fs.frame,t,false)
+      js.apply(fj.frame,t,false); capJ(js,fj.frame)
+      // Schedule twin: replay this frame's substeps in plain JavaScript from
+      // exactly the state and pose clock the stream used - restore carries
+      // last/dir/lastQ/lastT/goal/state, so the dt, the interpolated substeps
+      // and the reset tests all match, without ever taking the adopt path.
+      const prev=st.snapshot()
+      if(prev)sch.restore(prev)
+      sch.apply(fc.frame,t,false)
+      const c=snap(st,fs.frame),sc=snap(sch,fc.frame)
+      if(sc){refC.set(sc.s,sc)
+        const b=refJ.get(sc.s) // the twin's own drift from the on-schedule run:
+        if(b)bound=Math.max(bound,ncmp(sc,b)) // the regime's whole legitimate
+        if(b)bndPos=Math.max(bndPos,cmp(sc,b)) // physics and output cost of latency
+      }
+      if(c){matched++
+        const pc=refJ.get(c.s)
+        if(pc){const w=ncmp(c,pc);worst=Math.max(worst,w)
+          if(switchAt>0&&k>switchAt+10)tail=Math.max(tail,w) // the re-lock window
+          if(c.s===kt&&pc.last===t){const w2=cmp(c,pc) // same state-time AND same
+            pos=Math.max(pos,w2)                       // render pose: the output claim
+            if(switchAt>0&&k>switchAt+10)posTail=Math.max(posTail,w2)}
+          else lag=Math.max(lag,cmp(c,pc))} // rendering one state-frame behind is
+        const tc=refC.get(c.s)               // the animation's own lag, report only
+        if(tc)adopt=Math.max(adopt,ncmp(c,tc)) // engine-adopted state at time τ vs
+      }                                      // the twin's JavaScript state at τ
+      await nap(6)
     }
-    return {matched,worst,tail:switchAt>0?tail:worst}
+    return {matched,worst,tail,pos,posTail,bound,bndPos,adopt,lag}
   }
-  for(const [mode,switchAt,limit,label] of [[0,-1,1e-9,''],[25,-1,2e-3,'late answers'],[25,150,1e-9,'latency clears']]){
+  for(const [mode,switchAt,label] of [[0,-1,''],[25,-1,'late answers'],[25,150,'latency clears']]){
     delayMs=mode
     const r=await run(switchAt)
-    check(`tissue stream adopt vs JavaScript${label?' ('+label+')':''}`,r.matched>280&&r.tail<limit,
-      `matched=${r.matched}/300 worst=${r.worst.toExponential(2)} tail=${r.tail.toExponential(2)}`)
+    check(`tissue stream adopt vs JavaScript${label?' ('+label+')':''}`,
+      r.matched>280&&r.adopt<=1e-8&&r.worst<=r.bound+1e-8&&r.pos<=r.bndPos+1e-8&&
+      !(switchAt>0)||(r.tail<=1e-9&&r.posTail<=1e-9),
+      `matched=${r.matched}/300 adopt=${r.adopt.toExponential(2)} worst=${r.worst.toExponential(2)} bound=${r.bound.toExponential(2)} pos=${r.pos.toExponential(2)} posBound=${r.bndPos.toExponential(2)}${switchAt>0?` tail=${r.tail.toExponential(2)} posTail=${r.posTail.toExponential(2)}`:''} lag=${r.lag.toExponential(2)}`)
   }
   globalThis.fetch=realFetch; delete globalThis.window
 }

@@ -1,0 +1,339 @@
+/// The per-frame soft-tissue solver from `src/epic/tissue.js`, ported to flat
+/// float64 buffers. The shipped solver runs the same three passes of the same
+/// two coupled constraints per tetrahedron, but through three.js `Vector3`
+/// objects: every node update allocates, and the whole cage is solved one
+/// element at a time on one core. This port keeps the arithmetic identical —
+/// same operand order, same scratch reuse, same pass alternation — and moves
+/// the storage into plain arrays so the per-element passes can be split.
+///
+/// Units are metres, seconds, kilograms and pascals, as in the original.
+namespace tissue;
+
+/// One cage is three rings of nine nodes (a centre plus an octagon), stacked
+/// two tetrahedral layers high: 27 particles and 48 elements, the bottom ring
+/// pinned to the ribs. Mirrors the `N`/`L` lattice in `src/epic/soft-body.js`.
+pub const N: u64 = 8
+pub const L: u64 = 9
+pub const NODES: u64 = 27
+pub const FIXED: u64 = 9
+
+/// One XPBD cage. `scratch` holds the six working vectors the JavaScript
+/// closure keeps alive between calls (x, y, z, then u, v, w) and `dh` the four
+/// projection directions `d` and `h`; reusing them is what stops the inner
+/// loop from allocating, and it is also why the results are reproducible.
+pub struct Solver {
+    rest: Vec<f64>,
+    pos: Vec<f64>,
+    old: Vec<f64>,
+    vel: Vec<f64>,
+    inv: Vec<f64>,
+    ids: Vec<u64>,
+    grad: Vec<f64>,
+    volume: Vec<f64>,
+    ld: Vec<f64>,
+    lh: Vec<f64>,
+    vgrad: Vec<f64>,
+    scratch: Vec<f64>,
+    dh: Vec<f64>,
+    count: u64,
+}
+
+/// The prism split used by `src/epic/soft-body.js`: two layers of eight
+/// prisms, each cut into three tetrahedra, shared faces split by vertex order
+/// so both sides get the same diagonal.
+pub fn tetrahedra() -> Vec<u64> {
+    let ids: Vec<u64> = Vec.with_capacity<u64>(2 * N * 3 * 4)
+    for layer: u64 in 0..2 {
+        for j: u64 in 0..N {
+            let a: u64 = layer * L
+            let b: u64 = a + 1 + j
+            let c: u64 = a + 1 + (j + 1) % N
+            let i: u64 = std.num.min(b, c)
+            let k: u64 = std.num.max(b, c)
+            ids.push(a); ids.push(i); ids.push(k); ids.push(k + L)
+            ids.push(a); ids.push(i); ids.push(i + L); ids.push(k + L)
+            ids.push(a); ids.push(a + L); ids.push(i + L); ids.push(k + L)
+        }
+    }
+    ids
+}
+
+/// Rest shape plus tetrahedra in, solver out: shape gradients, per-element
+/// volume, and the nodal masses the material distributes over its elements.
+pub fn build(rest: Vec<f64>, ids: Vec<u64>) -> Solver {
+    let nodes: u64 = rest.len() / 3
+    let count: u64 = ids.len() / 4
+    let mass: Vec<f64> = Vec.filled<f64>(nodes, 0.0)
+    let grad: Vec<f64> = Vec.with_capacity<f64>(count * 12)
+    let volume: Vec<f64> = Vec.with_capacity<f64>(count)
+    for e: u64 in 0..count {
+        let o: u64 = 3 * ids[4 * e]
+        let ax: f64 = rest[3 * ids[4 * e + 1]] - rest[o]
+        let ay: f64 = rest[3 * ids[4 * e + 1] + 1] - rest[o + 1]
+        let az: f64 = rest[3 * ids[4 * e + 1] + 2] - rest[o + 2]
+        let bx: f64 = rest[3 * ids[4 * e + 2]] - rest[o]
+        let by: f64 = rest[3 * ids[4 * e + 2] + 1] - rest[o + 1]
+        let bz: f64 = rest[3 * ids[4 * e + 2] + 2] - rest[o + 2]
+        let cx: f64 = rest[3 * ids[4 * e + 3]] - rest[o]
+        let cy: f64 = rest[3 * ids[4 * e + 3] + 1] - rest[o + 1]
+        let cz: f64 = rest[3 * ids[4 * e + 3] + 2] - rest[o + 2]
+        // u, v, w are the barycentric shape gradients: cofactors over det.
+        // u = y cross z, v = z cross x, w = x cross y: the cofactors of the
+        // rest-shape edges, the same order three.js `crossVectors` gives.
+        let ux: f64 = by * cz - bz * cy
+        let uy: f64 = bz * cx - bx * cz
+        let uz: f64 = bx * cy - by * cx
+        let vx: f64 = cy * az - cz * ay
+        let vy: f64 = cz * ax - cx * az
+        let vz: f64 = cx * ay - cy * ax
+        let wx: f64 = ay * bz - az * by
+        let wy: f64 = az * bx - ax * bz
+        let wz: f64 = ax * by - ay * bx
+        let det: f64 = ax * ux + ay * uy + az * uz
+        assert std.f64.abs(det) >= 1e-11
+        let ux1: f64 = ux / det
+        let uy1: f64 = uy / det
+        let uz1: f64 = uz / det
+        let vx1: f64 = vx / det
+        let vy1: f64 = vy / det
+        let vz1: f64 = vz / det
+        let wx1: f64 = wx / det
+        let wy1: f64 = wy / det
+        let wz1: f64 = wz / det
+        let vol: f64 = std.f64.abs(det) / 6.0
+        for i: u64 in 0..4 {
+            let p: u64 = ids[4 * e + i]
+            mass[p] = mass[p] + vol * 980.0 / 4.0
+        }
+        // grad[0] = -u-v-w, then u, v, w: the four shape functions.
+        grad.push(0.0 - ux1 - vx1 - wx1)
+        grad.push(0.0 - uy1 - vy1 - wy1)
+        grad.push(0.0 - uz1 - vz1 - wz1)
+        grad.push(ux1); grad.push(uy1); grad.push(uz1)
+        grad.push(vx1); grad.push(vy1); grad.push(vz1)
+        grad.push(wx1); grad.push(wy1); grad.push(wz1)
+        volume.push(vol)
+    }
+    let inv: Vec<f64> = Vec.with_capacity<f64>(nodes)
+    for p: u64 in 0..nodes {
+        inv.push(if p < FIXED { 0.0 } else { 1.0 / mass[p] })
+    }
+    Solver {
+        rest: rest.clone(),
+        pos: rest.clone(),
+        old: rest.clone(),
+        vel: Vec.filled<f64>(rest.len(), 0.0),
+        inv: inv,
+        ids: ids.clone(),
+        grad: grad,
+        volume: volume,
+        ld: Vec.filled<f64>(count, 0.0),
+        lh: Vec.filled<f64>(count, 0.0),
+        vgrad: Vec.filled<f64>(rest.len(), 0.0),
+        scratch: Vec.filled<f64>(18, 0.0),
+        dh: Vec.filled<f64>(24, 0.0),
+        count: count,
+    }
+}
+
+/// Current deformation gradient of one element, left in the scratch vectors.
+priv fn gradient(mut s: Solver, e: u64) -> f64 {
+    let x1: f64 = 0.0
+    let x2: f64 = 0.0
+    let x3: f64 = 0.0
+    let y1: f64 = 0.0
+    let y2: f64 = 0.0
+    let y3: f64 = 0.0
+    let z1: f64 = 0.0
+    let z2: f64 = 0.0
+    let z3: f64 = 0.0
+    for i: u64 in 0..4 {
+        let p: u64 = 3 * s.ids[4 * e + i]
+        let g: u64 = 12 * e + 3 * i
+        let gx: f64 = s.grad[g]
+        let gy: f64 = s.grad[g + 1]
+        let gz: f64 = s.grad[g + 2]
+        x1 = x1 + s.pos[p] * gx
+        x2 = x2 + s.pos[p + 1] * gx
+        x3 = x3 + s.pos[p + 2] * gx
+        y1 = y1 + s.pos[p] * gy
+        y2 = y2 + s.pos[p + 1] * gy
+        y3 = y3 + s.pos[p + 2] * gy
+        z1 = z1 + s.pos[p] * gz
+        z2 = z2 + s.pos[p + 1] * gz
+        z3 = z3 + s.pos[p + 2] * gz
+    }
+    let u1: f64 = y2 * z3 - y3 * z2
+    let u2: f64 = y3 * z1 - y1 * z3
+    let u3: f64 = y1 * z2 - y2 * z1
+    let v1: f64 = z2 * x3 - z3 * x2
+    let v2: f64 = z3 * x1 - z1 * x3
+    let v3: f64 = z1 * x2 - z2 * x1
+    let w1: f64 = x2 * y3 - x3 * y2
+    let w2: f64 = x3 * y1 - x1 * y3
+    let w3: f64 = x1 * y2 - x2 * y1
+    s.scratch[0] = x1
+    s.scratch[1] = x2
+    s.scratch[2] = x3
+    s.scratch[3] = y1
+    s.scratch[4] = y2
+    s.scratch[5] = y3
+    s.scratch[6] = z1
+    s.scratch[7] = z2
+    s.scratch[8] = z3
+    s.scratch[9] = u1
+    s.scratch[10] = u2
+    s.scratch[11] = u3
+    s.scratch[12] = v1
+    s.scratch[13] = v2
+    s.scratch[14] = v3
+    s.scratch[15] = w1
+    s.scratch[16] = w2
+    s.scratch[17] = w3
+    x1 * u1 + x2 * u2 + x3 * u3
+}
+
+/// Solve the Neo-Hookean stretch and the volume constraint together, as the
+/// 2x2 system in Macklin & Müller, then move the four particles by their
+/// inverse masses. `bulk` is `mu * 32` in the shipped code.
+priv fn project(mut s: Solver, e: u64, mu: f64, bulk: f64, dt: f64) {
+    let j = gradient(mut s, e)
+    let x1: f64 = s.scratch[0]
+    let x2: f64 = s.scratch[1]
+    let x3: f64 = s.scratch[2]
+    let y1: f64 = s.scratch[3]
+    let y2: f64 = s.scratch[4]
+    let y3: f64 = s.scratch[5]
+    let z1: f64 = s.scratch[6]
+    let z2: f64 = s.scratch[7]
+    let z3: f64 = s.scratch[8]
+    let u1: f64 = s.scratch[9]
+    let u2: f64 = s.scratch[10]
+    let u3: f64 = s.scratch[11]
+    let v1: f64 = s.scratch[12]
+    let v2: f64 = s.scratch[13]
+    let v3: f64 = s.scratch[14]
+    let w1: f64 = s.scratch[15]
+    let w2: f64 = s.scratch[16]
+    let w3: f64 = s.scratch[17]
+    let len: f64 = std.f64.sqrt(x1 * x1 + x2 * x2 + x3 * x3 + y1 * y1 + y2 * y2 + y3 * y3 + z1 * z1 + z2 * z2 + z3 * z3)
+    let d: f64 = if len == 0.0 { 1e-12 } else { len }
+    let vol: f64 = s.volume[e]
+    let ad: f64 = 1.0 / (mu * vol * dt * dt)
+    let ah: f64 = 1.0 / (bulk * vol * dt * dt)
+    // The compliance matrix, summed over the element's four particles.
+    let a: f64 = ad
+    let b: f64 = 0.0
+    let c: f64 = ah
+    for i: u64 in 0..4 {
+        let p: u64 = s.ids[4 * e + i]
+        let g: u64 = 12 * e + 3 * i
+        let gx: f64 = s.grad[g]
+        let gy: f64 = s.grad[g + 1]
+        let gz: f64 = s.grad[g + 2]
+        let rx: f64 = (x1 * gx + y1 * gy + z1 * gz) / d
+        let ry: f64 = (x2 * gx + y2 * gy + z2 * gz) / d
+        let rz: f64 = (x3 * gx + y3 * gy + z3 * gz) / d
+        let sx: f64 = u1 * gx + v1 * gy + w1 * gz
+        let sy: f64 = u2 * gx + v2 * gy + w2 * gz
+        let sz: f64 = u3 * gx + v3 * gy + w3 * gz
+        let k: f64 = s.inv[p]
+        a = a + k * (rx * rx + ry * ry + rz * rz)
+        b = b + k * (rx * sx + ry * sy + rz * sz)
+        c = c + k * (sx * sx + sy * sy + sz * sz)
+        s.dh[3 * i] = rx
+        s.dh[3 * i + 1] = ry
+        s.dh[3 * i + 2] = rz
+        s.dh[12 + 3 * i] = sx
+        s.dh[12 + 3 * i + 1] = sy
+        s.dh[12 + 3 * i + 2] = sz
+    }
+    let rd: f64 = -d - ad * s.ld[e]
+    let rh: f64 = 1.0 + mu / bulk - j - ah * s.lh[e]
+    let det: f64 = a * c - b * b
+    let dl: f64 = (c * rd - b * rh) / det
+    let hl: f64 = (a * rh - b * rd) / det
+    s.ld[e] = s.ld[e] + dl
+    s.lh[e] = s.lh[e] + hl
+    for i: u64 in 0..4 {
+        let p: u64 = 3 * s.ids[4 * e + i]
+        let k: f64 = s.inv[s.ids[4 * e + i]]
+        if k == 0.0 {
+            continue
+        }
+        let rx: f64 = s.dh[3 * i]
+        let ry: f64 = s.dh[3 * i + 1]
+        let rz: f64 = s.dh[3 * i + 2]
+        let sx: f64 = s.dh[12 + 3 * i]
+        let sy: f64 = s.dh[12 + 3 * i + 1]
+        let sz: f64 = s.dh[12 + 3 * i + 2]
+        s.pos[p] = s.pos[p] + rx * (k * dl) + sx * (k * hl)
+        s.pos[p + 1] = s.pos[p + 1] + ry * (k * dl) + sy * (k * hl)
+        s.pos[p + 2] = s.pos[p + 2] + rz * (k * dl) + sz * (k * hl)
+    }
+}
+
+/// Three Gauss-Seidel passes, alternating element order each pass so the
+/// sweep does not favour one side of the cage.
+pub fn step(mut s: Solver, dt: f64, mu: f64, iterations: u64) {
+    for e: u64 in 0..s.count {
+        s.ld[e] = 0.0
+        s.lh[e] = 0.0
+    }
+    for pass: u64 in 0..iterations {
+        for j: u64 in 0..s.count {
+            let e: u64 = if pass % 2 == 1 { s.count - 1 - j } else { j }
+            project(mut s, e, mu, mu * 32.0, dt)
+        }
+    }
+}
+
+/// Whole-cage volume: soft tissue sags, but it must not shrink. One hard
+/// constraint over the integrated volume, projected along the summed
+/// gradients. The JavaScript calls this once per substep, after `step`.
+pub fn preserve_volume(mut s: Solver) {
+    for i: u64 in 0..s.vgrad.len() {
+        s.vgrad[i] = 0.0
+    }
+    let error: f64 = 0.0
+    for e: u64 in 0..s.count {
+        let j = gradient(mut s, e)
+        let vol: f64 = s.volume[e]
+        error = error + (j - 1.0) * vol
+        let u1: f64 = s.scratch[9]
+        let u2: f64 = s.scratch[10]
+        let u3: f64 = s.scratch[11]
+        let v1: f64 = s.scratch[12]
+        let v2: f64 = s.scratch[13]
+        let v3: f64 = s.scratch[14]
+        let w1: f64 = s.scratch[15]
+        let w2: f64 = s.scratch[16]
+        let w3: f64 = s.scratch[17]
+        for i: u64 in 0..4 {
+            let p: u64 = 3 * s.ids[4 * e + i]
+            let g: u64 = 12 * e + 3 * i
+            let gx: f64 = s.grad[g] * vol
+            let gy: f64 = s.grad[g + 1] * vol
+            let gz: f64 = s.grad[g + 2] * vol
+            s.vgrad[p] = s.vgrad[p] + u1 * gx + v1 * gy + w1 * gz
+            s.vgrad[p + 1] = s.vgrad[p + 1] + u2 * gx + v2 * gy + w2 * gz
+            s.vgrad[p + 2] = s.vgrad[p + 2] + u3 * gx + v3 * gy + w3 * gz
+        }
+    }
+    let denom: f64 = 0.0
+    let nodes: u64 = s.inv.len()
+    for p: u64 in 0..nodes {
+        let g: u64 = 3 * p
+        denom = denom + s.inv[p] * (s.vgrad[g] * s.vgrad[g] + s.vgrad[g + 1] * s.vgrad[g + 1] + s.vgrad[g + 2] * s.vgrad[g + 2])
+    }
+    if denom > 1e-16 {
+        for p: u64 in 0..nodes {
+            let g: u64 = 3 * p
+            let k: f64 = s.inv[p]
+            let scale: f64 = -error * k / denom
+            s.pos[g] = s.pos[g] + s.vgrad[g] * scale
+            s.pos[g + 1] = s.pos[g + 1] + s.vgrad[g + 1] * scale
+            s.pos[g + 2] = s.pos[g + 2] + s.vgrad[g + 2] * scale
+        }
+    }
+}

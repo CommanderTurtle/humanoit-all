@@ -1,0 +1,5 @@
+Package {
+    name: "tissue-pilot"
+    src: "."
+    entry: "tissue.main"
+}

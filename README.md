@@ -78,34 +78,58 @@ npm run build:web
 
 ## Blood kernels: ported and measured
 
-Nothing shipped runs [Blood](https://github.com/anomalyco/blood) yet; the JavaScript in this repository stays the source of truth. One geometry kernel has been ported and measured: the chest tangent-plane rasterizer `formGrid` in [`src/epic/breast-form.js`](src/epic/breast-form.js), as a loop-for-loop port plus a threaded split of the same kernel. Both live in this repository at [`experiments/blood-formgrid/`](experiments/blood-formgrid/). Every number below is gated on the port producing the same grid as the JavaScript — same filled cells, same winning triangle per cell, same barycentrics to float32 rounding (`differing_tri=0`) — measured in the same minute on a 24-core box, one core on each side unless the row says otherwise:
+Nothing shipped runs [Blood](https://github.com/anomalyco/blood) yet; the JavaScript in this repository stays the source of truth. Two kernels have been ported and measured, both gated on reproducing the shipped code before any speed is quoted, each table below timed in one minute on a 24-core box with one core on each side unless a row says otherwise. This machine is a desktop, not a benchmark rig: repeat runs move these ratios by ±30%, most of it on the high-thread rows, so read the single-core rows as the reliable part and the threaded rows as what the pool can give when nothing else is running.
+
+### The shape pass: `formGrid`
+
+[`experiments/blood-formgrid/`](experiments/blood-formgrid/) ports the chest tangent-plane rasterizer in [`src/epic/breast-form.js`](src/epic/breast-form.js) — a loop-for-loop port plus a threaded split of the same scan. The gate is that it produces the same grid as the JavaScript: same filled cells, same winning triangle per cell, same barycentrics to float32 rounding (`differing_tri=0`):
 
 | rebuild | `n=150` (45k tris, editor mesh) | `n=300` (180k tris) |
 |---|---|---|
-| JavaScript (V8) | 1.67 ms | 5.27 ms |
-| Blood `wasm32` in V8, one core | 0.79 ms (2.1×) | 1.89 ms (2.8×) |
-| Blood native, one core | 0.44 ms (3.8×) | 1.54 ms (3.4×) |
-| Blood native, 4 threads | 0.20 ms (8.4×) | 0.52 ms (10.1×) |
-| Blood native, 8 threads | 0.23 ms (7.3×) | 0.39 ms (13.5×) |
-| Blood native, 24 threads | 0.34 ms (4.9×) | 0.55 ms (9.6×) |
+| JavaScript (V8) | 1.61 ms | 4.29 ms |
+| Blood `wasm32` in V8, one core | 0.55 ms (2.9×) | 1.95 ms (2.2×) |
+| Blood native, one core | 0.45 ms (3.6×) | 1.09 ms (3.9×) |
+| Blood native, 4 threads | 0.20 ms (8.2×) | 0.49 ms (8.8×) |
+| Blood native, 8 threads | 0.25 ms (6.6×) | 0.28 ms (15.0×) |
+| Blood native, 24 threads | 0.37 ms (4.4×) | 0.25 ms (16.8×) |
 
-Threading buys about 2.2× at editor size and 4.0× on the dense patch on top of the native port, then flattens and turns negative past ~8 threads: this kernel's useful work is ~6k cell writes, the rest is per-triangle reject tests that a contiguous index range splits unevenly, and every part adds `O(cells)` to the reset and merge. So the fair expectation for a threaded sidecar is single-digit multiples here, with the big number reserved for kernels whose work scales with the whole body — see the note on the tissue solver below. Re-running the gate at any part count costs nothing: `mismatch=0` is printed per row.
+Threading buys about 2.2× at editor size and 3.8× on the dense patch on top of the native port, and stops paying past ~8 threads at editor size — at 45k triangles the useful work is ~6k cell writes, the rest is per-triangle reject tests that a contiguous index range splits unevenly, and every part adds `O(cells)` to the reset and merge. On the dense patch 8 to 24 threads stay level. The task-pool dispatch itself costs ~15 µs, which is why neither this kernel nor the tissue solver below is worth splitting finer than a few chunks per frame. Re-running the gate at any part count costs nothing: `mismatch=0` is printed per row.
 
 Order is part of the result. Handing the parts round-robin chunk ranges balanced the load better but reordered the scan inside a part, which flips which of two near-equal-height triangles owns a cell (83 cells of 4,080 at `n=300`, heights equal below float32 rounding). The merge is bit-exact only while each part owns one contiguous triangle range, so the shipped split is the contiguous one.
 
-Reproduce it (`blood` 0.0.26, Clang 16+, `wasm-ld` from `lld`); binaries, `grid.wasm` and `grid.txt` are generated, not checked in:
-
-```sh
-cd experiments/blood-formgrid
-export PATH="$HOME/.blood/bin:$PATH"
-blood build formgrid.main -o pilot-par && ./pilot-par 150 41 grid.txt   # reference grid + thread table
-node pilot-harness.mjs 150 41 grid.txt                                  # JS half + cell-for-cell gate
-blood build --target wasm32 wasm.blood -o grid.wasm && node wasm-harness.mjs 150 61
-```
-
 The grid the two sides argue over is synthetic (`n` seeds a parametric chest patch), so these are kernel ratios, not frame-time claims: `formGrid` is the cheap setup pass of a shape rebuild, and before any of this earns a place in the editor a real character rebuild has to be profiled end to end. What the numbers do say is that the port itself is faithful and that the ported language is not the bottleneck — the draw calls and texture uploads around it are, and those stay three.js either way.
 
-The kernel that actually costs frame time is the animation path: `src/epic/tissue.js` (a 91-line tetrahedral XPBD solver, run per frame per body cage through `src/epic/soft-body.js`) manipulates three.js `Vector3` objects per particle per pass, which is both the GC pressure and the serialisation in a frame loop. Cages are independent of each other, so it fans out far better than the chest patch does — that is the next port, and it needs a flat-array particle pool first.
+### The animation path: the tissue solver
+
+The lag the editor shows is not the slider pass, it is playback: `src/epic/tissue.js` (a 91-line tetrahedral XPBD solver) runs per frame per body cage through [`src/epic/soft-body.js`](src/epic/soft-body.js), solving four cages per character — chest left and right, glutes left and right — three substeps per 60 Hz frame, with a medial contact pass between the two cages of each pair. It does all of that through three.js `Vector3` objects, thousands of small allocations per frame, on one core.
+
+[`experiments/blood-tissue/`](experiments/blood-tissue/) ports it to flat float64 buffers (`tissue.blood`) and drives it the way the shipped playback does (`main.blood`), against the shipped `tissue.js` itself in `tissue-harness.mjs`. The gate: after 600 frames — 1,800 substeps — the port's particle positions match the shipped solver to `max_abs_delta=2.43e-16` metres, about one ulp at these magnitudes, and every task-pool width reproduces the single-threaded run float for float (`mismatch=0`). Time per 60 Hz frame, medians:
+
+| cages (characters) | JavaScript | Blood, one core | Blood, 4 threads | Blood, 8 threads |
+|---|---|---|---|---|
+| 4 (1) | 299 µs | 74 µs (4.0×) | 74 µs | 75 µs |
+| 8 (2) | 560 µs | 210 µs (2.7×) | 94 µs (6.0×) | 96 µs |
+| 16 (4) | 1112 µs | 419 µs (2.7×) | 187 µs (5.9×) | 247 µs |
+| 32 (8) | 2267 µs | 836 µs (2.7×) | 278 µs (8.2×) | 312 µs |
+
+Two honest caveats in that table. First, the single-core port is the reliable part: 2.7–4.0× on the frame's CPU cost, whatever the width. Second, threading only pays when more than one character is in the solve: one character owns four cages and the pool is dispatched twelve times a frame (two vectors × two phases × three substeps), so its ~15 µs per dispatch eats the whole win at four cages — the row that stays flat at 74 µs. At eight characters the same dispatch cost is amortised and 4 threads give 8.2×, which is where a lineup preview or a batch bake would live.
+
+So the port is a real frame-time cut for playback (one character: 1.11 ms of solver down to 0.42 ms, 2.7×), and `wasm32` would capture the same single-core number in the browser, since `Tasks.width() == 1` there caps it at the one-core row either way.
+
+Reproduce both (`blood` 0.0.26, Clang 16+, `wasm-ld` from `lld`); binaries, `grid.wasm`, `grid.txt` and `tissue.txt` are generated, not checked in:
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+cd experiments/blood-formgrid
+blood build formgrid.main -o pilot-par && ./pilot-par 150 41 grid.txt   # reference grid + thread table
+node pilot-harness.mjs 150 41 grid.txt                                  # JS half + cell-for-cell gate
+blood build formgrid.root --target wasm32-unknown-unknown --emit cdylib -o grid.wasm
+node wasm-harness.mjs 150 61                                              # the module V8 would run
+cd ../blood-tissue
+blood build tissue.main -o tissue-pilot && ./tissue-pilot 4 600 tissue.txt
+node tissue-harness.mjs 4 600 tissue.txt                                # JS half + float-for-float gate
+```
+Each harness exits non-zero when the port disagrees with the shipped code, or when the dump it is handed was produced for a different problem size, so a green run is the proof rather than a line to read. Passing a fourth argument to either binary prints a per-stage trace of one cell or one particle, which is how a parity difference gets bisected.
 
 What it costs to try: `wasm32` builds are single-threaded (`Tasks.width() == 1`), so the browser path caps at the wasm row above; builds need Clang 16+ and `wasm-ld` from `lld`; Blood is pre-alpha (`0.0.26`, no back-compat promise before 1.0); and rendering, shaders and the UI stay JavaScript either way. Blood's own WebAssembly benchmark leaves its speed numbers out until they are measured again, so the figures above are ours on this machine, not an upstream claim.
 

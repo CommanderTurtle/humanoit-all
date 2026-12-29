@@ -1,0 +1,365 @@
+/// The animation-path duel: `tissue.blood`'s flat solver run the way
+/// `src/epic/soft-body.js` runs it per frame — two cages per pair (left and
+/// right), two pairs per character (chest and hips), three substeps per frame
+/// at 1/180 s, a medial contact pass between the two cages of a pair, then the
+/// volume projection and the velocity rewrite.
+///
+/// The two cages of a pair are kept in separate vectors (`lefts` and `rights`)
+/// so a contact can move both of them without aliasing one buffer through two
+/// borrows. A cage's own integration, solve and volume projection never touch
+/// another cage, so the task pool can split either vector at any width: the
+/// printed `mismatch` column is the proof that every width reproduces the
+/// single-threaded playback float for float. Contacts stay serial, as they are
+/// in the shipped code, and they read both cages of their own pair only.
+namespace tissue;
+
+/// One substep, as the shipped playback divides a 60 Hz frame: 1/180 s.
+const DT: f64 = 1.0 / 180.0
+/// `mu` at firmness 50, the middle of the editor's range (`breast-physics.js`).
+const MU: f64 = 550.0
+const GRAVITY: f64 = 9.81
+/// The support spring `c.support * c.support * 2700` at support 50.
+const SUPPORT: f64 = 675.0
+/// `1 - drag` for damping 20 at `DT`, printed by the harness so both sides
+/// integrate against the same double.
+const DAMP: f64 = 0.89483931681436979
+/// Cages per side per character: chest pair plus hip pair.
+const PER_CHAR: u64 = 2
+
+/// The contact clearance and radius caps from `soft-body.js:pair`.
+const NEAR: f64 = 0.095
+const TIGHT: f64 = 0.035
+
+/// Which particles of the two cages of a pair push on each other, and how far
+/// apart they are allowed to get. Mirrors the `nodes.slice(L)` double loop.
+struct Pair {
+    a: Vec<u64>,
+    b: Vec<u64>,
+    r: Vec<f64>,
+}
+
+priv fn push3(mut v: Vec<f64>, x: f64, y: f64, z: f64) {
+    v.push(x)
+    v.push(y)
+    v.push(z)
+}
+
+/// The cage lattice, in metres: three rings of nine nodes (a centre plus an
+/// octagon) at the height and depth a breast cage occupies, mirrored about the
+/// midline by `sign`. Every constant is a literal, so the JavaScript harness
+/// and this port start from bit-identical rest shapes with no trigonometry.
+priv fn rest(sign: f64) -> Vec<f64> {
+    let v: Vec<f64> = Vec.with_capacity<f64>(NODES * 3)
+    let radius: Vec<f64> = Vec.new<f64>()
+    radius.push(0.038); radius.push(0.033); radius.push(0.022)
+    let height: Vec<f64> = Vec.new<f64>()
+    height.push(0.0); height.push(0.045); height.push(0.09)
+    let depth: Vec<f64> = Vec.new<f64>()
+    depth.push(0.0); depth.push(0.02); depth.push(0.035)
+    let k: f64 = 0.7071067811865476
+    let dx: Vec<f64> = Vec.new<f64>()
+    dx.push(1.0); dx.push(k); dx.push(0.0); dx.push(0.0 - k); dx.push(-1.0); dx.push(0.0 - k); dx.push(0.0); dx.push(k)
+    let dz: Vec<f64> = Vec.new<f64>()
+    dz.push(0.0); dz.push(k); dz.push(1.0); dz.push(k); dz.push(0.0); dz.push(0.0 - k); dz.push(-1.0); dz.push(0.0 - k)
+    let cx: f64 = sign * 0.055
+    for ring: u64 in 0..3 {
+        push3(mut v, cx, height[ring], depth[ring])
+        for j: u64 in 0..8 {
+            push3(mut v, cx - sign * dx[j] * radius[ring], height[ring], depth[ring] + dz[j] * radius[ring])
+        }
+    }
+    v
+}
+
+/// Place a cage at its rest shape, then drop it and pull it toward the
+/// midline, which is what starts the solver working on a fresh playback.
+priv fn place(mut s: Solver, sign: f64) {
+    for p: u64 in 0..NODES {
+        let g: u64 = 3 * p
+        s.pos[g] = s.rest[g]
+        s.pos[g + 1] = s.rest[g + 1]
+        s.pos[g + 2] = s.rest[g + 2]
+        s.vel[g] = 0.0
+        s.vel[g + 1] = 0.0
+        s.vel[g + 2] = 0.0
+        if p < FIXED {
+            continue
+        }
+        s.pos[g] = s.pos[g] + sign * 0.004
+        s.pos[g + 1] = s.pos[g + 1] + 0.012
+    }
+    for e: u64 in 0..s.count {
+        s.ld[e] = 0.0
+        s.lh[e] = 0.0
+    }
+    s.old = s.pos.clone()
+}
+
+priv fn pair_of(left: [f64], right: [f64]) -> Pair {
+    let a: Vec<u64> = Vec.new<u64>()
+    let b: Vec<u64> = Vec.new<u64>()
+    let r: Vec<f64> = Vec.new<f64>()
+    for i: u64 in FIXED..NODES {
+        for j: u64 in FIXED..NODES {
+            let dx: f64 = left[3 * i] - right[3 * j]
+            let dy: f64 = left[3 * i + 1] - right[3 * j + 1]
+            let dz: f64 = left[3 * i + 2] - right[3 * j + 2]
+            let distance: f64 = std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+            if distance < NEAR {
+                a.push(i)
+                b.push(j)
+                r.push(std.num.min(TIGHT, distance * 0.98))
+            }
+        }
+    }
+    Pair { a: a, b: b, r: r }
+}
+
+/// The integration half of `soft-body.js:solver.step`: damp, fall, advance,
+/// and pull back toward the resting shell with the support spring. The torso
+/// follow term is zero here (the frame does not move) and the wall and tether
+/// projections are left in JavaScript: together they are a few flops per node
+/// against a solver that spends thousands per element.
+priv fn integrate(mut s: Solver, dt: f64) {
+    let kk: f64 = SUPPORT * dt * dt
+    let f: f64 = kk / (1.0 + kk)
+    for p: u64 in FIXED..NODES {
+        let g: u64 = 3 * p
+        s.old[g] = s.pos[g]
+        s.old[g + 1] = s.pos[g + 1]
+        s.old[g + 2] = s.pos[g + 2]
+        s.vel[g] = s.vel[g] * DAMP
+        s.vel[g + 1] = s.vel[g + 1] * DAMP - dt * GRAVITY
+        s.vel[g + 2] = s.vel[g + 2] * DAMP
+        s.pos[g] = s.pos[g] + s.vel[g] * dt
+        s.pos[g + 1] = s.pos[g + 1] + s.vel[g + 1] * dt
+        s.pos[g + 2] = s.pos[g + 2] + s.vel[g + 2] * dt
+        s.pos[g] = s.pos[g] + (s.rest[g] - s.pos[g]) * f
+        s.pos[g + 1] = s.pos[g + 1] + (s.rest[g + 1] - s.pos[g + 1]) * f
+        s.pos[g + 2] = s.pos[g + 2] + (s.rest[g + 2] - s.pos[g + 2]) * f
+    }
+}
+
+/// One medial contact pass: unilateral separation between the two cages of a
+/// pair, applied one contact at a time in the shipped order, because a particle
+/// that is close to several particles on the other side feels them in sequence.
+priv fn contact(mut lefts: [Solver], mut rights: [Solver], p: u64, list: [u64], other: [u64], limit: [f64]) {
+    for k: u64 in 0..list.len() {
+        let ia: u64 = 3 * list[k]
+        let ib: u64 = 3 * other[k]
+        let ax: f64 = lefts[p].pos[ia] - rights[p].pos[ib]
+        let ay: f64 = lefts[p].pos[ia + 1] - rights[p].pos[ib + 1]
+        let az: f64 = lefts[p].pos[ia + 2] - rights[p].pos[ib + 2]
+        let length: f64 = std.f64.sqrt(ax * ax + ay * ay + az * az)
+        let cap: f64 = limit[k]
+        if length >= cap || length < 1e-8 {
+            continue
+        }
+        let wa: f64 = lefts[p].inv[list[k]]
+        let wb: f64 = rights[p].inv[other[k]]
+        let scale: f64 = (cap - length) / (length * (wa + wb))
+        lefts[p].pos[ia] = lefts[p].pos[ia] + ax * (scale * wa)
+        lefts[p].pos[ia + 1] = lefts[p].pos[ia + 1] + ay * (scale * wa)
+        lefts[p].pos[ia + 2] = lefts[p].pos[ia + 2] + az * (scale * wa)
+        rights[p].pos[ib] = rights[p].pos[ib] + ax * (0.0 - scale * wb)
+        rights[p].pos[ib + 1] = rights[p].pos[ib + 1] + ay * (0.0 - scale * wb)
+        rights[p].pos[ib + 2] = rights[p].pos[ib + 2] + az * (0.0 - scale * wb)
+    }
+}
+
+/// The volume projection and the velocity rewrite (`soft-body.js:finish`).
+priv fn finish(mut s: Solver, dt: f64) {
+    preserve_volume(mut s)
+    for p: u64 in FIXED..NODES {
+        let g: u64 = 3 * p
+        s.vel[g] = (s.pos[g] - s.old[g]) / dt
+        s.vel[g + 1] = (s.pos[g + 1] - s.old[g + 1]) / dt
+        s.vel[g + 2] = (s.pos[g + 2] - s.old[g + 2]) / dt
+    }
+}
+
+/// One 1/180 s substep. `parts` is the chunk width the two cage vectors are
+/// split into: 0 means no task pool at all, which is the baseline the
+/// JavaScript is compared with.
+priv fn substep(mut lefts: [Solver], mut rights: [Solver], pairs: [Pair], parts: u64) needs { std.tasks.Tasks } {
+    let dt: f64 = DT
+    if parts == 0 {
+        for s in mut lefts {
+            integrate(mut s, dt)
+            step(mut s, dt, MU, 3)
+        }
+        for s in mut rights {
+            integrate(mut s, dt)
+            step(mut s, dt, MU, 3)
+        }
+    } else {
+        std.tasks.par_for_chunks_mut<Solver>(mut lefts, std.num.max(1, lefts.len() / parts), { g: u64, mut part: [Solver] => {
+            for s in mut part {
+                integrate(mut s, dt)
+                step(mut s, dt, MU, 3)
+            }
+        } })
+        std.tasks.par_for_chunks_mut<Solver>(mut rights, std.num.max(1, rights.len() / parts), { g: u64, mut part: [Solver] => {
+            for s in mut part {
+                integrate(mut s, dt)
+                step(mut s, dt, MU, 3)
+            }
+        } })
+    }
+    for p: u64 in 0..pairs.len() {
+        contact(mut lefts, mut rights, p, pairs[p].a.view_of(), pairs[p].b.view_of(), pairs[p].r.view_of())
+    }
+    if parts == 0 {
+        for s in mut lefts {
+            finish(mut s, dt)
+        }
+        for s in mut rights {
+            finish(mut s, dt)
+        }
+    } else {
+        std.tasks.par_for_chunks_mut<Solver>(mut lefts, std.num.max(1, lefts.len() / parts), { g: u64, mut part: [Solver] => {
+            for s in mut part {
+                finish(mut s, dt)
+            }
+        } })
+        std.tasks.par_for_chunks_mut<Solver>(mut rights, std.num.max(1, rights.len() / parts), { g: u64, mut part: [Solver] => {
+            for s in mut part {
+                finish(mut s, dt)
+            }
+        } })
+    }
+}
+
+/// One playback: `frames` frames of three substeps each, timed frame by frame.
+priv fn playback(mut lefts: [Solver], mut rights: [Solver], pairs: [Pair], frames: u64, parts: u64) -> Vec<u64> needs { std.tasks.Tasks } {
+    let times: Vec<u64> = Vec.with_capacity<u64>(frames)
+    for _ in 0..frames {
+        let start = std.perf.now_ns()
+        for _ in 0..3 {
+            substep(mut lefts, mut rights, pairs, parts)
+        }
+        times.push(std.perf.now_ns() - start)
+    }
+    times.sort()
+    times
+}
+
+/// Cage positions after a playback, lefts then rights: the state the
+/// JavaScript harness replays and compares against, float for float.
+priv fn positions(lefts: [Solver], rights: [Solver]) -> Vec<f64> {
+    let v: Vec<f64> = Vec.new<f64>()
+    for c: u64 in 0..lefts.len() {
+        for g: u64 in 0..NODES * 3 {
+            v.push(lefts[c].pos[g])
+        }
+    }
+    for c: u64 in 0..rights.len() {
+        for g: u64 in 0..NODES * 3 {
+            v.push(rights[c].pos[g])
+        }
+    }
+    v
+}
+
+priv fn differs(want: [f64], got: [f64]) -> u64 {
+    let bad: u64 = 0
+    for i: u64 in 0..want.len() {
+        if want[i] != got[i] {
+            bad += 1
+        }
+    }
+    bad
+}
+
+priv fn median(times: [u64]) -> u64 {
+    times[times.len() / 2]
+}
+
+priv fn best(times: [u64]) -> u64 {
+    times[0]
+}
+
+priv fn ready(mut lefts: [Solver], mut rights: [Solver]) {
+    for s in mut lefts {
+        place(mut s, -1.0)
+    }
+    for s in mut rights {
+        place(mut s, 1.0)
+    }
+}
+
+/// `./tissue-pilot [characters] [frames] [dump path]`
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let chars: u64 = if args.len() > 0 { std.num.parse_u64(args[0])? } else { 4 }
+        let frames: u64 = if args.len() > 1 { std.num.parse_u64(args[1])? } else { 600 }
+        let path: str = if args.len() > 2 { args[2] } else { "tissue.txt" }
+        let ids = tetrahedra()
+        let left = rest(-1.0)
+        let right = rest(1.0)
+        let lefts: Vec<Solver> = Vec.with_capacity<Solver>(chars * PER_CHAR)
+        let rights: Vec<Solver> = Vec.with_capacity<Solver>(chars * PER_CHAR)
+        for _c: u64 in 0..chars {
+            // Chest pair, then the hip pair: the two `cageMotion` systems that
+            // `softBodyMotion` runs on one character each frame.
+            lefts.push(build(left.clone(), ids.clone()))
+            rights.push(build(right.clone(), ids.clone()))
+            lefts.push(build(left.clone(), ids.clone()))
+            rights.push(build(right.clone(), ids.clone()))
+        }
+        let pairs: Vec<Pair> = Vec.with_capacity<Pair>(lefts.len())
+        for p: u64 in 0..lefts.len() {
+            pairs.push(pair_of(lefts[p].rest.view_of(), rights[p].rest.view_of()))
+        }
+        let contacts: u64 = pairs[0].a.len()
+        assert contacts > 0
+        if args.len() > 3 {
+            // Phase trace, for bisecting a parity difference: one node, one
+            // substep, printed after each stage the shipped code runs.
+            ready(mut lefts, mut rights)
+            let g: u64 = 3 * FIXED
+            let a = "trace place ${std.text.show(lefts[0].pos[g])} ${std.text.show(lefts[0].pos[g + 1])} ${std.text.show(lefts[0].pos[g + 2])}\n"
+            std.sys.Stdio.write_out(a)?
+            integrate(mut lefts[0], DT)
+            let b = "trace integrate ${std.text.show(lefts[0].pos[g])} ${std.text.show(lefts[0].pos[g + 1])} ${std.text.show(lefts[0].pos[g + 2])}\n"
+            std.sys.Stdio.write_out(b)?
+            step(mut lefts[0], DT, MU, 3)
+            let c = "trace step ${std.text.show(lefts[0].pos[g])} ${std.text.show(lefts[0].pos[g + 1])} ${std.text.show(lefts[0].pos[g + 2])}\n"
+            std.sys.Stdio.write_out(c)?
+            contact(mut lefts, mut rights, 0, pairs[0].a.view_of(), pairs[0].b.view_of(), pairs[0].r.view_of())
+            let d = "trace contact ${std.text.show(lefts[0].pos[g])} ${std.text.show(lefts[0].pos[g + 1])} ${std.text.show(lefts[0].pos[g + 2])}\n"
+            std.sys.Stdio.write_out(d)?
+            finish(mut lefts[0], DT)
+            let e = "trace finish ${std.text.show(lefts[0].pos[g])} ${std.text.show(lefts[0].pos[g + 1])} ${std.text.show(lefts[0].pos[g + 2])}\n"
+            std.sys.Stdio.write_out(e)?
+        }
+        // Warm the pool and the caches, then measure every width from the same
+        // displacement. The no-pool run is the reference, float for float.
+        ready(mut lefts, mut rights)
+        playback(mut lefts, mut rights, pairs.view_of(), 20, 0)
+        let want: Vec<f64> = Vec.new<f64>()
+        for parts: u64 in [0u64, 1, 2, 4, 8, 16, 24] {
+            ready(mut lefts, mut rights)
+            let times = playback(mut lefts, mut rights, pairs.view_of(), frames, parts)
+            let got = positions(lefts.view_of(), rights.view_of())
+            if parts == 0 {
+                want = got.clone()
+            }
+            let bad: u64 = if parts == 0 { 0 } else { differs(want.view_of(), got.view_of()) }
+            let line = "parts=${parts} median_ns=${median(times.view_of())} best_ns=${best(times.view_of())} mismatch=${bad}\n"
+            std.sys.Stdio.write_out(line)?
+        }
+        // The head line identifies the dump: the harness refuses a file that
+        // was not produced by the same character count and frame count.
+        let head = "frames=${frames} chars=${chars} cages=${lefts.len() + rights.len()} contacts=${contacts} pool_width=${std.tasks.Tasks.width()}\n"
+        std.sys.Stdio.write_out(head)?
+        let out = std.bytes.Bytes.new()
+        out.push_str(head)
+        for i: u64 in 0..want.len() {
+            out.push_str(std.text.show(want[i]))
+            out.push_str("\n")
+        }
+        std.sys.Fs.write(path, out.into_vec())?
+    }
+}

@@ -214,8 +214,10 @@ export function stopIdleAnimation(ctx){
     idleAnimationTimer=null
   }
   
-  // Reset body to neutral pose
-  if(ctx?.edit){
+  // Reset body to neutral pose. Before openIdentity has assigned ctx.runtime
+  // there is no project state to reset, and committing an edit then dies in
+  // fitIdentity's ctx.runtime.root read, so the studio's start never sees these.
+  if(ctx?.edit&&ctx.runtime){
     ctx.edit(s=>{
       // Reset any body modifications from idle animation
       if(s.bodyPose?.idleOffsets){
@@ -327,8 +329,10 @@ export function speakReply(ctx,text,{lang='tr',emotion=null,onDone}={}){
     // Apply emotion-based facial expression
     const emotionExpr = emotionData.expression || {}
     
-    // Combine emotion expression with speech animation
-    ctx.edit?.(s=>{
+    // Combine emotion expression with speech animation. A greeting that
+    // starts speaking during boot can tick before openIdentity lands; an
+    // expression edit has nowhere to go until ctx.runtime exists.
+    if(ctx.runtime)ctx.edit?.(s=>{
       s.head??={}
       s.head.expression={...(s.head.expression||{}),
         // Base speech animation
@@ -395,7 +399,7 @@ export function stopSpeaking(ctx){
   try{if(typeof speechSynthesis!=='undefined')speechSynthesis.cancel()}catch{}
   stopIdleAnimation(ctx)
   
-  if(ctx?.edit){
+  if(ctx?.edit&&ctx.runtime){
     ctx.edit(s=>{
       if(s.head?.expression){
         s.head.expression={...s.head.expression,jawOpen:0,mouthOpen:0,blink:0}

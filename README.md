@@ -97,7 +97,9 @@ Threading buys about 2.2× at editor size and 3.8× on the dense patch on top of
 
 Order is part of the result. Handing the parts round-robin chunk ranges balanced the load better but reordered the scan inside a part, which flips which of two near-equal-height triangles owns a cell (83 cells of 4,080 at `n=300`, heights equal below float32 rounding). The merge is bit-exact only while each part owns one contiguous triangle range, so the shipped split is the contiguous one.
 
-The grid the two sides argue over is synthetic (`n` seeds a parametric chest patch), so these are kernel ratios, not frame-time claims: `formGrid` is the cheap setup pass of a shape rebuild, and before any of this earns a place in the editor a real character rebuild has to be profiled end to end. What the numbers do say is that the port itself is faithful and that the ported language is not the bottleneck — the draw calls and texture uploads around it are, and those stay three.js either way.
+Both patches are synthetic — `n` seeds a parametric chest dome, `tissue-pilot` a parametric cage — so these are kernel ratios, not frame-time claims, and `formGrid` is the cheap setup pass of a shape rebuild either way. The real fitted meshes are not reachable on this machine: `scripts/qa/shape.mjs`, the only Node entry that yields a real character, loads its body from `~/Humanoit/PrivateAssets`, which `npm run setup:local` links and the repository does not carry. On a machine that has them the same qa scripts drive these kernels against a fitted character, and the dump files are the seam to hand them over. What the numbers do say is that the ports are faithful and that the ported language is not the bottleneck — the draw calls and texture uploads around them are, and those stay three.js either way.
+
+The next candidate is `src/epic/refine.js:armSections`: a per-vertex arm-profile warp over the whole body with no dependence between vertices, so unlike the tissue cages it can use every core, and it runs on the same interactive rebuild path as the chest grid.
 
 ### The animation path: the tissue solver
 
